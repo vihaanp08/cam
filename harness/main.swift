@@ -337,6 +337,7 @@ if args.count > 6 {
         case "lhue": lightHue = v
         case "clight": Tuning.colouredLight = v != 0
         case "protect": Tuning.protectedPreview = v != 0
+        case "distant": Tuning.distantCards = v != 0
         case "keep": Tuning.keepUntilSnap = v != 0
         case "fon": Tuning.fingerOnLevel = Float(v)
         case "fblur": Tuning.fingerEdgeBlur = v

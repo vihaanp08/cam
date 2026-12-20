@@ -3,6 +3,7 @@ import Foundation
 /// Tunable numbers gathered in one place, so the test harness can try other values against the
 /// same footage. The app always runs with these defaults.
 enum Tuning {
+    static var distantCards = true
     static var protectedPreview = true
     // Smoothing of the card's outline: a One Euro filter on each corner coordinate.
     /// Hz. Lower = steadier while the card is held still.
