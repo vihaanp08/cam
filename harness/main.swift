@@ -340,6 +340,9 @@ if args.count > 6 {
         case "distant": Tuning.distantCards = v != 0
         case "initialcolour": Tuning.initialColour = v != 0
         case "softfinger": Tuning.softFingerMask = v != 0
+        case "fastopen":
+            Tuning.fastOpening = v != 0
+            cfg.adaptiveHeadStart = true
         case "keep": Tuning.keepUntilSnap = v != 0
         case "fon": Tuning.fingerOnLevel = Float(v)
         case "fblur": Tuning.fingerEdgeBlur = v

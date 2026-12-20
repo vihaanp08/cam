@@ -3,6 +3,7 @@ import Foundation
 /// Tunable numbers gathered in one place, so the test harness can try other values against the
 /// same footage. The app always runs with these defaults.
 enum Tuning {
+    static var fastOpening = true
     static var softFingerMask = true
     static var initialColour = true
     static var distantCards = true

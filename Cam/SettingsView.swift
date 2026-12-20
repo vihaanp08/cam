@@ -84,9 +84,15 @@ struct SettingsView: View {
                     Toggle("Tap on the screen", isOn: $s.tapEnabled)
                     Toggle("Haptic tick on trigger", isOn: $s.haptics)
                     Toggle("Auto re-arm when card is out of view 2 s", isOn: $s.autoRearm)
-                    Toggle("Never show real card before snap", isOn: $s.steadyHold)
+                    if Tuning.protectedPreview {
+                        Text("The preview freezes if tracking fails and turns black after six seconds.")
+                            .font(.footnote)
+                    } else {
+                        Toggle("Never show real card before snap", isOn: $s.steadyHold)
+                    }
                 }
 
+                if !Tuning.fastOpening || !Tuning.protectedPreview {
                 Section {
                     Stepper(value: $s.headStart, in: 0...8) {
                         HStack {
@@ -99,6 +105,8 @@ struct SettingsView: View {
                     Text("Speed")
                 } footer: {
                     Text("While it waits for a card, the picture runs this many frames behind the camera, so the fake is already on the card the instant it comes into view. Once the fake is on, the picture catches up to live. 4 frames is about 0.13 s. Set it to off if the picture ever seems to stop showing the fake.")
+                }
+
                 }
 
                 Section("Look") {

@@ -22,7 +22,7 @@ if [[ $# -gt 0 ]]; then
 fi
 for n in 10 20 40 60 80; do
   "$py" harness/gen_synthetic.py "$work/table$n" 30 "table$n"
-  "$work/harness" synth "$work/table$n" "$face" "$out/table$n" 0.75
+  "$work/harness" synth "$work/table$n" "$face" "$out/table$n" 0.75 fastopen=1
 done
 for kind in main close court entries closecourt warm light tilt rearm; do
   index=$(("${index:-0}" + 1))

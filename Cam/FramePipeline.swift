@@ -187,9 +187,13 @@ final class FramePipeline {
     /// that came while this frame was being analysed already counts for it.
     func process(_ pb: CVPixelBuffer, time: Double, cfg: RenderConfig, armed: Bool, albedo: CIImage?,
                  armedNow: (() -> Bool)? = nil) -> Output {
-        let maxDelay = max(0, min(8, cfg.headStartFrames))
+        // A protected screen cannot show earlier entrance frames. While searching,
+        // spend those frames on live detection instead of filling a display queue.
+        // Leave the fixed-delay scoring path unchanged for baseline comparisons.
+        let direct = Tuning.fastOpening && Tuning.protectedPreview && cfg.adaptiveHeadStart && armed
+        let maxDelay = direct ? 0 : max(0, min(8, cfg.headStartFrames))
         // The camera reuses its buffers, so keep our own copy while the frame waits to be shown.
-        let image = maxDelay > 0 ? (copy(pb).map { CIImage(cvPixelBuffer: $0) } ?? CIImage(cvPixelBuffer: pb))
+        let image = maxDelay > 0 || direct ? (copy(pb).map { CIImage(cvPixelBuffer: $0) } ?? CIImage(cvPixelBuffer: pb))
                                  : CIImage(cvPixelBuffer: pb)
         var slot = decide(pb, image: image, time: time, cfg: cfg)
         slot.status.overlay = slot.draw
@@ -197,6 +201,12 @@ final class FramePipeline {
         queue.append(slot)
         inputCount += 1
         tick += 1
+        if direct {
+            // In particular discard old, revealed frames on re-arm.
+            queue.removeAll(keepingCapacity: true)
+            lastShown = slot
+            return show(slot, cfg: cfg, armed: armedNow?() ?? armed, albedo: albedo)
+        }
         if slot.draw { backfill(redo: tracker.lastWasCorrection) }
         drawnStreak = slot.draw ? drawnStreak + 1 : 0
         missStreak = slot.draw ? 0 : missStreak + 1
