@@ -118,6 +118,21 @@ struct SettingsView: View {
                     Toggle("Debug overlay", isOn: $s.debug)
                 }
 
+                Section("Practice recording") {
+                    LabeledContent("Build", value: BuildInfo.revision)
+                    Text("Saves the real camera view and tracking details in Files. No audio. Stops after 20 seconds, on camera flip or when leaving the app.")
+                        .font(.footnote)
+                    if model.capturingAttempt {
+                        Button("Stop and save") { model.engine.stopAttempt() }
+                    } else {
+                        Button("Record 20 seconds") {
+                            model.recordAttempt()
+                            dismiss()
+                        }
+                    }
+                    if !model.attemptMessage.isEmpty { Text(model.attemptMessage).font(.footnote) }
+                }
+
                 Section("Hidden controls") {
                     Text("Two-finger long-press: these settings")
                     Text("Two-finger double-tap: re-arm")

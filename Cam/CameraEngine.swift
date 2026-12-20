@@ -29,6 +29,37 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     private var _albedo: CIImage?
     private var _albedoMirrored: CIImage?
     private var _armed = true
+    private var _trigger = ""
+    private var _snapCount = 0
+    private var recorder: AttemptRecorder?
+
+    func noteSnap() {
+        lock.lock()
+        _snapCount += 1
+        lock.unlock()
+    }
+
+    func recordAttempt(completion: @escaping (String) -> Void) {
+        videoQueue.async {
+            guard self.recorder == nil else { return }
+            let attempt = AttemptRecorder { message in
+                DispatchQueue.main.async { completion(message) }
+            }
+            self.recorder = attempt
+            self.videoQueue.asyncAfter(deadline: .now() + 20) { [weak attempt] in
+                if let attempt = attempt, self.recorder === attempt { self.endAttempt() }
+            }
+        }
+    }
+
+    func stopAttempt() { videoQueue.async { self.endAttempt() } }
+
+    private func endAttempt(error: Error? = nil) {
+        let attempt = recorder
+        recorder = nil
+        attempt?.finish(error: error)
+    }
+
     private var _generation = 0
     private var _switching = false
     // Only accessed on videoQueue.
@@ -153,8 +184,9 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         return _position
     }
 
-    func setArmed(_ armed: Bool) {
+    func setArmed(_ armed: Bool, source: String = "") {
         lock.lock()
+        if armed != _armed { _trigger = armed ? "rearm" : source }
         if armed && !_armed && Tuning.protectedPreview { resetCoverLocked() }
         _armed = armed
         lock.unlock()
@@ -224,12 +256,14 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     }
 
     func stop() {
+        stopAttempt()
         sessionQueue.async {
             if self.session.isRunning { self.session.stopRunning() }
         }
     }
 
     func switchCamera() {
+        stopAttempt()
         // Freeze a blurred copy of the current view as cover, like a normal camera flip.
         if Tuning.protectedPreview {
             lock.lock()
@@ -618,7 +652,16 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         _latest = out
         _seq &+= 1
         if visibleFake { _lastFakeShown = now }
+        let trigger = _trigger, snapCount = _snapCount, shownArmed = _armed
         lock.unlock()
+
+        if let recorder = recorder {
+            do {
+                try recorder.append(pb, time: t, status: pipeline.currentInputStatus, output: result,
+                                    preview: presentation, armed: shownArmed, trigger: trigger,
+                                    snapCount: snapCount, focal: Double(PlanarTracker.focalFraction))
+            } catch { endAttempt(error: error) }
+        }
 
         if now - lastStatusSent > 0.2, let cb = onStatus {
             lastStatusSent = now

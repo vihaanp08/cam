@@ -26,6 +26,12 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: NO
         CODE_SIGN_STYLE: Automatic
+    postBuildScripts:
+      - name: Record build revision
+        basedOnDependencyAnalysis: false
+        script: |
+          revision=$(git -C "$SRCROOT" rev-parse --short=10 HEAD 2>/dev/null || cat "$SRCROOT/REVISION.txt" || echo local)
+          printf '%s\n' "$revision" > "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/CamRevision.txt"
     info:
       path: Cam/Info.plist
       properties:
@@ -33,6 +39,8 @@ targets:
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         LSRequiresIPhoneOS: true
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
         UILaunchScreen: {}
         UIRequiresFullScreen: true
         UIStatusBarHidden: true

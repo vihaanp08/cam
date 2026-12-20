@@ -14,6 +14,18 @@ final class CameraModel: ObservableObject {
     weak var previewView: PreviewView?
 
     private var e2e: E2ETest?
+    @Published var capturingAttempt = false
+    @Published var attemptMessage = ""
+
+    func recordAttempt() {
+        capturingAttempt = true
+        attemptMessage = ""
+        engine.recordAttempt { [weak self] message in
+            self?.capturingAttempt = false
+            self?.attemptMessage = message
+        }
+    }
+
     @Published var showSettings = false
     @Published var armed = true
     @Published var status = CameraEngine.EngineStatus(tracking: "searching", source: "none", reason: "",
@@ -66,8 +78,9 @@ final class CameraModel: ObservableObject {
         // does the rest)
         let cam = engine
         snap.onSnapNow = { [weak cam] in
+            cam?.noteSnap()
             guard let cam = cam, cam.isArmed, cam.isShowingFake else { return }
-            cam.setArmed(false)
+            cam.setArmed(false, source: "snap")
         }
         snap.onSnap = { [weak self] in self?.trigger(source: "snap") }
         snap.onLevel = { [weak self] lvl in
@@ -154,7 +167,7 @@ final class CameraModel: ObservableObject {
         } else {
             guard engine.isArmed else { return }
         }
-        engine.setArmed(false)
+        engine.setArmed(false, source: source)
         armed = false
         if settings.haptics {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()

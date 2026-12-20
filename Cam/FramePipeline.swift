@@ -106,6 +106,7 @@ final class FramePipeline {
     }
     private var queue: [Slot] = []
     private var inputCount = 0
+    private(set) var currentInputStatus = Status()
     /// The previous frame's decision, and how many frames in a row the card has been followed
     /// on its own printing after the tracker let go of it.
     private var lastDecided: Slot?
@@ -192,6 +193,7 @@ final class FramePipeline {
                                  : CIImage(cvPixelBuffer: pb)
         var slot = decide(pb, image: image, time: time, cfg: cfg)
         slot.status.overlay = slot.draw
+        currentInputStatus = slot.status
         queue.append(slot)
         inputCount += 1
         tick += 1

@@ -50,6 +50,13 @@ struct CameraScreen: View {
                         .allowsHitTesting(false)
                 }
 
+                if model.capturingAttempt {
+                    Label("Recording practice", systemImage: "record.circle.fill")
+                        .font(.caption.bold()).foregroundStyle(.white)
+                        .padding(6).background(.red, in: Capsule())
+                        .position(x: W / 2, y: clearTop + clearH - 24)
+                        .allowsHitTesting(false)
+                }
                 if settings.debug {
                     DebugHUD(model: model)
                         .offset(x: 8, y: clearTop + 8)
