@@ -423,15 +423,26 @@ final class CardTracker {
                 let relight = Tuning.colouredLight && cardPicture != nil
                 if Tuning.cardWhiteBalance, grayQuad == nil, lightStale || (relight && frameIndex - whiteRefFrame > 6),
                    let pr = paper {
+                    // With no learned face, require scene and border to agree on the cast,
+                    // then verify both printed indices under that correction.
+                    let scene = Tuning.initialColour && Tuning.colouredLight && lightStale && !relight
+                        ? CardTracker.sceneChroma(pr) : nil
                     var bestShape = 0.0
                     var light: (Double, Double, Double)?
                     for (q, _) in cands.prefix(4) {
                         let gq = q.points.map(toGray)
                         let shape = PlanarTracker.cardScore(g, quad: gq)
-                        guard shape > bestShape, let c = paperColor(pr, gq, anyLight: relight),
+                        guard shape > bestShape, let c = paperColor(pr, gq, anyLight: relight || scene != nil),
                               lastView.map({ CardTracker.hasPrinting($0, quadCI(gq)) }) ?? false else { continue }
                         if !lightStale || !CardTracker.isLightColor(c) {
-                            guard relight, (lastView.flatMap { pictureMatch(quadCI(gq), in: $0) } ?? -1) >= 0.7 else { continue }
+                            if let scene = scene {
+                                guard min(c.0, c.1, c.2) > 1, CardTracker.lightCast(c) > 0.25,
+                                      abs(log(c.0 / c.1) - scene.0) + abs(log(c.2 / c.1) - scene.1) < 0.30,
+                                      let pattern = indexPattern(pr.withGain(CardTracker.lightGains(c)), gq),
+                                      pattern.cardLike, !pattern.misScaled else { continue }
+                            } else {
+                                guard relight, (lastView.flatMap { pictureMatch(quadCI(gq), in: $0) } ?? -1) >= 0.7 else { continue }
+                            }
                         }
                         bestShape = shape
                         light = c
