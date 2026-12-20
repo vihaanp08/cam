@@ -115,7 +115,7 @@ struct CameraScreen: View {
 
                 SideButton(size: 48 * s) {
                     Image(systemName: "arrow.triangle.2.circlepath")
-                        .font(.system(size: 21 * s, weight: .semibold))
+                        .font(.system(size: 18 * s, weight: .medium))
                         .foregroundStyle(.white)
                 } action: {
                     model.flipCamera()

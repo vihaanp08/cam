@@ -21,7 +21,25 @@ enum CardImporter {
 
     static func loadFace(named name: String) -> CGImage? {
         guard let img = UIImage(contentsOfFile: facesDir.appendingPathComponent(name).path) else { return nil }
-        return img.cgImage
+        guard let cg = img.cgImage, hasPrinting(cg) else { return nil }
+        return cg
+    }
+
+    // Reject uniformly blank imports, including faces left by a previous version.
+    private static func hasPrinting(_ cg: CGImage) -> Bool {
+        let w = 64, h = 88
+        var gray = [UInt8](repeating: 0, count: w * h)
+        let ok = gray.withUnsafeMutableBytes { bytes -> Bool in
+            guard let c = CGContext(data: bytes.baseAddress, width: w, height: h,
+                                    bitsPerComponent: 8, bytesPerRow: w,
+                                    space: CGColorSpaceCreateDeviceGray(),
+                                    bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+            c.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return true
+        }
+        guard ok else { return false }
+        let sorted = gray.sorted()
+        return Int(sorted[sorted.count * 3 / 4]) - Int(sorted[sorted.count / 100]) > 32
     }
 
     static func deleteFace(named name: String) {
@@ -86,7 +104,7 @@ enum CardImporter {
             throw ImportError.noCard
         }
         let name = "face-\(Int(Date().timeIntervalSince1970)).png"
-        guard let data = UIImage(cgImage: cg).pngData() else { throw ImportError.noImage }
+        guard hasPrinting(cg), let data = UIImage(cgImage: cg).pngData() else { throw ImportError.noImage }
         try data.write(to: facesDir.appendingPathComponent(name))
         return name
     }

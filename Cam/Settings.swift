@@ -47,9 +47,11 @@ final class AppSettings: ObservableObject {
             "brightness": 0.0, "blurScale": 1.0, "noiseScale": 1.0, "insetScale": 1.0,
             "headStart2": 4
         ])
-        rank = d.integer(forKey: "rank")
-        suit = d.integer(forKey: "suit")
-        importedFace = d.string(forKey: "importedFace")
+        let value = d.integer(forKey: "rank")
+        let symbol = d.integer(forKey: "suit")
+        rank = (1...13).contains(value) ? value : 9
+        suit = (0...3).contains(symbol) ? symbol : 1
+        importedFace = d.string(forKey: "importedFace").flatMap { $0.isEmpty ? nil : $0 }
         snapEnabled = d.bool(forKey: "snapEnabled")
         snapSensitivity = d.double(forKey: "snapSensitivity")
         buttonsEnabled = d.bool(forKey: "buttonsEnabled")

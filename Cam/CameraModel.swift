@@ -121,6 +121,9 @@ final class CameraModel: ObservableObject {
         lastFaceKey = key
         if let name = settings.importedFace, let cg = CardImporter.loadFace(named: name) {
             engine.setFace(cg)
+        } else if settings.importedFace != nil {
+            settings.importedFace = nil
+            refreshFace()
         } else if let real = RealFaces.face(rank: settings.rank, suit: settings.suit),
                   let cg = CardFaceRenderer.render(face: real) {
             // traced from your own deck: exactly the real card's pips and indices
