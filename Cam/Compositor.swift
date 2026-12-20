@@ -731,7 +731,8 @@ final class Compositor {
         let fy = min(p.y, maxInsetPx / max(Double(quad.height), 1))
         let mm = CIFilter.multiplyCompositing()
         mm.inputImage = region(fx: fx, fy: fy)
-        mm.backgroundImage = fingerKeep(frame: frame, quad: quad, analysis: a)
+        let detailMask = fingerKeep(frame: frame, quad: quad, analysis: a)
+        mm.backgroundImage = detailMask
         var alpha = (mm.outputImage ?? a.keep).cropped(to: Compositor.cardRect)
         if opacity < 0.999 {
             let om = CIFilter.colorMatrix()
@@ -754,7 +755,7 @@ final class Compositor {
         if cfg.debug {
             // Show finger cut-outs in red so they can be checked.
             let red = CIImage(color: CIColor(red: 1, green: 0, blue: 0, alpha: 0.6)).cropped(to: Compositor.cardRect)
-            let inv = a.keep.applyingFilter("CIColorInvert")
+            let inv = (Tuning.softFingerMask ? detailMask : a.keep).applyingFilter("CIColorInvert")
             let dbg = CIFilter.blendWithMask()
             dbg.inputImage = red
             dbg.backgroundImage = card
@@ -856,9 +857,19 @@ final class Compositor {
         let coarse = a.keep.applyingFilter("CIColorInvert")
         let gate = CIFilter.multiplyCompositing()
         gate.inputImage = skin.clampedToExtent().applyingGaussianBlur(sigma: Tuning.fingerEdgeBlur).cropped(to: Compositor.cardRect)
-        gate.backgroundImage = coarse
+        // Feather the coarse cell boundaries and confine the result to skin pixels.
+        gate.backgroundImage = Tuning.softFingerMask
+            ? coarse.clampedToExtent().applyingGaussianBlur(sigma: 3).cropped(to: Compositor.cardRect)
+            : coarse
         guard let finger = gate.outputImage?.cropped(to: Compositor.cardRect) else { return a.keep }
-        return finger.applyingFilter("CIColorInvert").cropped(to: Compositor.cardRect)
+        var mask = finger
+        if Tuning.softFingerMask {
+            let limited = CIFilter.minimumCompositing()
+            limited.inputImage = finger
+            limited.backgroundImage = skin
+            mask = limited.outputImage ?? finger
+        }
+        return mask.applyingFilter("CIColorInvert").cropped(to: Compositor.cardRect)
     }
 
     func debugCorners(_ img: CIImage, quad: Quad, color: CIColor = CIColor(red: 0, green: 1, blue: 0)) -> CIImage {
