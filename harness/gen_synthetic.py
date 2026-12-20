@@ -624,6 +624,16 @@ def card_grad(u, v):
     return 0.85 + 0.15 * u * (1 - v * 0.5)
 
 
+# Independent cold starts. Width is the nominal face-on fraction of the short side.
+TABLE = {
+    "table10": (0.10, 0.06, (0.82, 0.82, 0.82)),
+    "table20": (0.20, 0.26, (0.36, 0.36, 0.36)),
+    "table40": (0.40, 0.45, (0.94, 0.36, 0.32)),
+    "table60": (0.60, 0.55, (0.69, 0.36, 0.90)),
+    "table80": (0.80, 0.12, (0.86, 0.86, 0.86)),
+}
+
+
 def main():
     out = sys.argv[1]
     n = int(sys.argv[2]) if len(sys.argv) > 2 else 300
@@ -660,12 +670,23 @@ def main():
     for i in range(n):
         t = i / FPS
         cx, cy, size, rot, tx, ty = script(i, n)
+        if kind in TABLE:
+            fraction, tilt, room = TABLE[kind]
+            cx, cy = FW / 2 + 8 * math.sin(t * 3), FH / 2 + 4 * math.cos(t * 3)
+            size, rot, tx, ty = FW * fraction, 0.05 * math.sin(4 * t), tilt, -tilt / 2
         quad = quad_for(cx, cy, size, rot, tx, ty)
-        if kind == "light":
+        if kind in TABLE:
+            E, shadow, noise = 1.0, None, 4.0
+        elif kind == "light":
             E, room, shadow, noise = light_at(i)
         else:
             E, room, shadow, noise = 1.0, (1.0, 1.0, 1.0), None, 3.0
         frame = (wall(t) if kind == "court" else background(t)).convert("RGBA")
+        if kind in TABLE:
+            lights = ImageDraw.Draw(frame)
+            for x in (130, 590):
+                lights.ellipse((x - 70, 220, x + 70, 360), fill="white")
+            frame = frame.filter(ImageFilter.GaussianBlur(5))
         frame.alpha_composite(lamp(hand_layer(quad, behind=True), hand_tint))
         # lighting across the card: brighter at one corner, warm cast, slow global drift
         gain = 0.92 + 0.06 * math.sin(t * 0.7)
@@ -677,7 +698,7 @@ def main():
         frame.alpha_composite(pil_perspective(lit_img, quad))
         frame.alpha_composite(lamp(hand_layer(quad, behind=False), hand_tint))
         frame = frame.convert("RGB")
-        if kind == "light":
+        if kind == "light" or kind in TABLE:
             # the room's light (its colour and level, after the camera's exposure) on everything
             a = np.asarray(frame).astype(np.float32)
             for c in range(3):
@@ -707,6 +728,8 @@ def main():
             g["expect"] = "real" if REARM_AT - 4 <= i < REARM_FAKE_FROM else "fake"
         gts.append(g)
     meta = {"width": FW, "height": FH, "fps": FPS, "frames": gts, "paper_grid": [GRID_U, GRID_V]}
+    if kind in TABLE:
+        meta["segments"] = [(0, n, kind)]
     if kind == "entries":
         meta["segments"] = entries_schedule()[1]
     if kind == "closecourt":

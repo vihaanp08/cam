@@ -1,0 +1,159 @@
+{
+  "commit": "ecb4c48b76bb5f6b833ea15dbb183c3324410be2",
+  "real": {
+    "real_real1": {
+      "coverage_after_lock_pct": 100,
+      "first_lock_frame": 29,
+      "longest_gap_frames": 0,
+      "flicker_events": 0,
+      "corner_accel_p95_px": 23.48
+    },
+    "real_real1_light": {
+      "coverage_after_lock_pct": 100,
+      "first_lock_frame": 29,
+      "longest_gap_frames": 0,
+      "flicker_events": 0,
+      "corner_accel_p95_px": 24.31
+    },
+    "real_real1_lightpurple": {
+      "coverage_after_lock_pct": 100,
+      "first_lock_frame": 29,
+      "longest_gap_frames": 0,
+      "flicker_events": 0,
+      "corner_accel_p95_px": 23.5
+    },
+    "real_real1_lightred": {
+      "coverage_after_lock_pct": 100,
+      "first_lock_frame": 29,
+      "longest_gap_frames": 0,
+      "flicker_events": 0,
+      "corner_accel_p95_px": 23.5
+    },
+    "real_real1_lightredstart": {
+      "coverage_after_lock_pct": 100,
+      "first_lock_frame": 43,
+      "longest_gap_frames": 0,
+      "flicker_events": 0,
+      "corner_accel_p95_px": 23.43
+    },
+    "real_real1_tilt": {
+      "coverage_after_lock_pct": 100,
+      "first_lock_frame": 30,
+      "longest_gap_frames": 0,
+      "flicker_events": 0,
+      "corner_accel_p95_px": 23.43
+    },
+    "real_real1_tiltmild": {
+      "coverage_after_lock_pct": 100,
+      "first_lock_frame": 34,
+      "longest_gap_frames": 0,
+      "flicker_events": 0,
+      "corner_accel_p95_px": 21.48
+    },
+    "real_real2": {
+      "coverage_after_lock_pct": 97.58,
+      "first_lock_frame": 9,
+      "longest_gap_frames": 12,
+      "flicker_events": 2,
+      "corner_accel_p95_px": 44.45
+    },
+    "real_real2_light": {
+      "coverage_after_lock_pct": 94.04,
+      "first_lock_frame": 9,
+      "longest_gap_frames": 32,
+      "flicker_events": 1,
+      "corner_accel_p95_px": 65.31
+    },
+    "real_real2_lightpurple": {
+      "coverage_after_lock_pct": 96.09,
+      "first_lock_frame": 9,
+      "longest_gap_frames": 12,
+      "flicker_events": 2,
+      "corner_accel_p95_px": 40.52
+    },
+    "real_real2_lightred": {
+      "coverage_after_lock_pct": 87.52,
+      "first_lock_frame": 9,
+      "longest_gap_frames": 55,
+      "flicker_events": 2,
+      "corner_accel_p95_px": 32.68
+    },
+    "real_real2_lightredstart": {
+      "coverage_after_lock_pct": 100,
+      "first_lock_frame": 141,
+      "longest_gap_frames": 0,
+      "flicker_events": 0,
+      "corner_accel_p95_px": 16.78
+    },
+    "real_real2_tilt": {
+      "coverage_after_lock_pct": 98.76,
+      "first_lock_frame": 142,
+      "longest_gap_frames": 5,
+      "flicker_events": 1,
+      "corner_accel_p95_px": 24.63
+    },
+    "real_real2_tiltmild": {
+      "coverage_after_lock_pct": 99.25,
+      "first_lock_frame": 146,
+      "longest_gap_frames": 3,
+      "flicker_events": 1,
+      "corner_accel_p95_px": 29.68
+    }
+  },
+  "synthetic": {
+    "synth": {
+      "exposed": 2,
+      "ghost": 0,
+      "fake_while_revealed": 0,
+      "first_lock_frame": 3
+    },
+    "synth2": {
+      "exposed": 0,
+      "ghost": 0,
+      "fake_while_revealed": 0,
+      "first_lock_frame": 2
+    },
+    "synth3": {
+      "exposed": 1,
+      "ghost": 0,
+      "fake_while_revealed": 0,
+      "first_lock_frame": 5
+    },
+    "synth4": {
+      "exposed": 0,
+      "ghost": 0,
+      "fake_while_revealed": 0,
+      "first_lock_frame": 11
+    },
+    "synth5": {
+      "exposed": 3,
+      "ghost": 0,
+      "fake_while_revealed": 0,
+      "first_lock_frame": 13
+    },
+    "synth6": {
+      "exposed": 2,
+      "ghost": 0,
+      "fake_while_revealed": 0,
+      "first_lock_frame": 3
+    },
+    "synth7": {
+      "exposed": 1,
+      "ghost": 0,
+      "fake_while_revealed": 0,
+      "first_lock_frame": 2
+    },
+    "synth8": {
+      "exposed": 18,
+      "ghost": 0,
+      "fake_while_revealed": 0,
+      "first_lock_frame": 14
+    },
+    "synth9": {
+      "exposed": 1,
+      "ghost": 0,
+      "fake_while_revealed": 0,
+      "first_lock_frame": 3
+    }
+  }
+}
