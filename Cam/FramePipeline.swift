@@ -35,6 +35,10 @@ final class FramePipeline {
     struct Output {
         var image: CIImage
         var drewOverlay: Bool
+        // A prediction or a backfilled frame cannot open the protected preview.
+        var verified: Bool {
+            drewOverlay && status.tracking == "locked" && status.reason == "ok"
+        }
         var quad: Quad?
         var status: Status
         /// Which input frame this picture is (0 = the first frame since the last reset).
@@ -566,8 +570,12 @@ final class FramePipeline {
         var st = s.status
         if s.draw, armed, let q = s.quad, let a = s.analysis, let albedo = albedo {
             // (motion blur reads the previous shown frame: only advance it for frames really shown)
-            out = compositor.overlay(frame: s.image, quad: q, albedo: albedo, analysis: a, cfg: cfg, advance: advance)
-            drew = true
+            if let painted = compositor.overlay(frame: s.image, quad: q, albedo: albedo, analysis: a, cfg: cfg, advance: advance) {
+                out = painted
+                drew = true
+            } else {
+                st.reason = "render failed"
+            }
         } else if cfg.debug, let q = s.quad {
             out = compositor.debugCorners(s.image, quad: q,
                                           color: armed ? CIColor(red: 1, green: 0.2, blue: 0.2) : CIColor(red: 0.3, green: 0.6, blue: 1))

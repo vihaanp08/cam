@@ -336,6 +336,7 @@ if args.count > 6 {
         case "lphase": lightPhase = v
         case "lhue": lightHue = v
         case "clight": Tuning.colouredLight = v != 0
+        case "protect": Tuning.protectedPreview = v != 0
         case "keep": Tuning.keepUntilSnap = v != 0
         case "fon": Tuning.fingerOnLevel = Float(v)
         case "fblur": Tuning.fingerEdgeBlur = v
@@ -356,6 +357,8 @@ var msPerFrame: [Double] = []
 var thumbs: [Thumb] = []
 var frameSize = CGSize.zero
 
+var previewGuard = PreviewGuard()
+var previewCounts: [String: Int] = [:]
 var trace = "i,drew,source,reason,score,x0,y0,x1,y1,x2,y2,x3,y3,debug,rx0,ry0,rx1,ry1,rx2,ry2,rx3,ry3\n"
 
 // Every candidate detection scored on the first frames of a clip (where a card comes into view),
@@ -370,6 +373,8 @@ func dumpCandidates(_ i: Int, _ h: CGFloat) {
 }
 
 func record(_ i: Int, _ out: FramePipeline.Output, _ h: CGFloat, ms: Double) {
+    let action = previewGuard.next(armed: out.status.reason != "revealed", verified: out.verified, time: out.time)
+    previewCounts[Tuning.protectedPreview ? action.rawValue : "legacy", default: 0] += 1
     drew.append(out.drewOverlay)
     let q = out.quad.map { q in q.points.map { CGPoint(x: $0.x, y: h - $0.y) } }
     quads.append(q)
@@ -556,6 +561,7 @@ if mode == "synth" {
     let worst = errorByFrame.sorted { $0.value > $1.value }.prefix(5).map { "#\($0.key): \(r2($0.value)) px" }
     let metrics: [String: Any] = [
         "frames": gt.frames.count,
+        "preview_frames": previewCounts,
         "first_lock_frame": firstLock,
         "coverage_pct": r2(100 * Double(covered) / Double(max(1, visibleAfterLock))),
         "exposed_frames": exposures.count,
@@ -734,6 +740,7 @@ if mode == "synth" {
     }
     let metrics: [String: Any] = [
         "frames": drew.count,
+        "preview_frames": previewCounts,
         "first_lock_frame": firstLock,
         "coverage_after_lock_pct": r2(100 * Double(covered) / Double(max(1, drew.count - firstLock))),
         "flicker_events": flickers,

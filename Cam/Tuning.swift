@@ -3,6 +3,7 @@ import Foundation
 /// Tunable numbers gathered in one place, so the test harness can try other values against the
 /// same footage. The app always runs with these defaults.
 enum Tuning {
+    static var protectedPreview = true
     // Smoothing of the card's outline: a One Euro filter on each corner coordinate.
     /// Hz. Lower = steadier while the card is held still.
     static var smoothMinCutoff = 1.0
@@ -115,4 +116,30 @@ enum Tuning {
     /// For at most `keepSeconds` without the card being found again.
     static var keepUntilSnap = true
     static var keepSeconds = 6.0
+}
+
+/// Decides what may reach the screen. Only a new, verified overlay refreshes the timer.
+struct PreviewGuard {
+    enum Action: String { case live, black, fade, frozen, revealed }
+    private var consecutive = 0
+    private var lastVerified: Double?
+    private(set) var fadeFrames = 0
+
+    mutating func next(armed: Bool, verified: Bool, time: Double) -> Action {
+        guard armed else {
+            self = PreviewGuard()
+            return .revealed
+        }
+        if let last = lastVerified, time < last || time - last >= Tuning.keepSeconds {
+            self = PreviewGuard()
+        }
+        consecutive = verified ? consecutive + 1 : 0
+        if verified && (lastVerified != nil || consecutive >= 3) {
+            if lastVerified == nil { fadeFrames = 3 }
+            lastVerified = time
+            fadeFrames = max(0, fadeFrames - 1)
+            return fadeFrames > 0 ? .fade : .live
+        }
+        return lastVerified == nil ? .black : .frozen
+    }
 }

@@ -29,6 +29,12 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     private var _albedo: CIImage?
     private var _albedoMirrored: CIImage?
     private var _armed = true
+    private var _generation = 0
+    private var _switching = false
+    // Only accessed on videoQueue.
+    private var previewGeneration = -1
+    private var previewGuard = PreviewGuard()
+    private var protectedFrame: CIImage?
     private var _gateUntilReady = true
     private var _gateStart: CFTimeInterval = CACurrentMediaTime()
     private var _gateImage: CIImage?
@@ -134,7 +140,7 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     /// The fake card is on screen right now (a reveal only makes sense then).
     var isShowingFake: Bool {
         lock.lock(); defer { lock.unlock() }
-        return CACurrentMediaTime() - _lastFakeShown < 0.4
+        return !_switching && CACurrentMediaTime() - _lastFakeShown < 0.4
     }
 
     var isArmed: Bool {
@@ -148,7 +154,21 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     }
 
     func setArmed(_ armed: Bool) {
-        lock.lock(); _armed = armed; lock.unlock()
+        lock.lock()
+        if armed && !_armed && Tuning.protectedPreview { resetCoverLocked() }
+        _armed = armed
+        lock.unlock()
+    }
+
+    private func resetCoverLocked() {
+        _generation &+= 1
+        _gateUntilReady = true
+        _lastFakeShown = -1
+        _gateImage = nil
+        if let extent = _latest?.extent {
+            _latest = CIImage(color: .black).cropped(to: extent)
+            _seq &+= 1
+        }
     }
 
     func setConfig(_ cfg: RenderConfig) {
@@ -171,6 +191,7 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     /// a camera flip: a short one), so the real face is never seen while tracking starts up.
     private func beginGate(cover: CIImage?) {
         lock.lock()
+        if Tuning.protectedPreview { resetCoverLocked() }
         _gateUntilReady = true
         _gateStart = CACurrentMediaTime()
         _gateImage = cover
@@ -210,12 +231,23 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
 
     func switchCamera() {
         // Freeze a blurred copy of the current view as cover, like a normal camera flip.
-        let cover = blurredSnapshot()
-        beginGate(cover: cover)
+        if Tuning.protectedPreview {
+            lock.lock()
+            _switching = true
+            resetCoverLocked()
+            lock.unlock()
+        } else {
+            beginGate(cover: blurredSnapshot())
+        }
         sessionQueue.async {
             let newPos: AVCaptureDevice.Position = self.position == .front ? .back : .front
             self.configure(position: newPos)
-            self.videoQueue.async { self.pipeline.reset() }
+            self.videoQueue.async {
+                self.pipeline.reset()
+                self.lock.lock()
+                self._switching = false
+                self.lock.unlock()
+            }
         }
     }
 
@@ -473,6 +505,8 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
 
     private func handleFrame(_ pb: CVPixelBuffer, time t: Double) {
         lock.lock()
+        guard !_switching else { lock.unlock(); return }
+        let generation = _generation
         let cfg = _config
         let armed = _armed
         let mirrored = cfg.mirror && _position == .front
@@ -505,42 +539,72 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         let extent = out.extent
         let now = CACurrentMediaTime()
 
-        // Start-up / camera-flip cover.
-        if gating {
-            let elapsed = now - gateStart
-            let ready: Bool
-            if armed {
-                // Opening the app: black until the fake is on the card and has held there for three
-                // frames. Never on a timer, so the real card can't show: with no card found it stays
-                // black (a reveal, the volume button, shows the camera). A camera flip still gives up
-                // after a moment, its blurred picture being no help to anyone.
-                ready = (result.drewOverlay && pipeline.tracker.stableFrames >= 3)
-                    || (gateImage != nil && elapsed > 1.2)
-            } else {
-                ready = elapsed > 0.35
+        var visibleFake = result.drewOverlay
+        var presentation = "live"
+        if Tuning.protectedPreview {
+            if previewGeneration != generation {
+                previewGeneration = generation
+                previewGuard = PreviewGuard()
+                protectedFrame = nil
             }
-            if ready {
-                lock.lock(); _gateUntilReady = false; lock.unlock()
-                // (from black: two frames, like a real camera coming on; a camera flip keeps its
-                // slower dissolve from the blurred picture)
-                gateFade = gateImage == nil ? 2 : 6
-                gateFadeLength = gateImage == nil ? 3 : 6
-            } else {
-                out = (gateImage ?? CIImage(color: .black)).cropped(to: extent)
+            let action = previewGuard.next(armed: isArmed, verified: result.verified, time: t)
+            presentation = action.rawValue
+            let black = CIImage(color: .black).cropped(to: extent)
+            visibleFake = action == .live || (action == .frozen && previewGuard.fadeFrames == 0)
+            switch action {
+            case .black:
+                protectedFrame = nil
+                out = black
+            case .revealed:
+                protectedFrame = nil
+            case .frozen:
+                // Never put stale coordinates on a moving camera image.
+                out = protectedFrame ?? black
+            case .live, .fade:
+                if action == .fade {
+                    out = fade(black, over: result.image, alpha: CGFloat(previewGuard.fadeFrames) / 3, extent: extent)
+                }
+                protectedFrame = out
             }
-        }
-        if gateFade > 0 {
-            let cover = (gateImage ?? CIImage(color: .black)).cropped(to: extent)
-            // (armed, a frame without the fake never shows through the fade: the last one with it)
-            let base = (armed && !result.drewOverlay) ? (lastFakeOut ?? cover) : out
-            out = fade(cover, over: base, alpha: CGFloat(gateFade) / CGFloat(gateFadeLength), extent: extent)
-            gateFade -= 1
-        }
-        // (kept only while the cover is up or fading: a held camera frame ties up one of its buffers)
-        if gating || gateFade > 0 {
-            if result.drewOverlay { lastFakeOut = result.image }
         } else {
-            lastFakeOut = nil
+            // Start-up / camera-flip cover.
+            if gating {
+                let elapsed = now - gateStart
+                let ready: Bool
+                if armed {
+                    // Opening the app: black until the fake is on the card and has held there for three
+                    // frames. Never on a timer, so the real card can't show: with no card found it stays
+                    // black (a reveal, the volume button, shows the camera). A camera flip still gives up
+                    // after a moment, its blurred picture being no help to anyone.
+                    ready = (result.drewOverlay && pipeline.tracker.stableFrames >= 3)
+                        || (gateImage != nil && elapsed > 1.2)
+                } else {
+                    ready = elapsed > 0.35
+                }
+                if ready {
+                    lock.lock(); _gateUntilReady = false; lock.unlock()
+                    // (from black: two frames, like a real camera coming on; a camera flip keeps its
+                    // slower dissolve from the blurred picture)
+                    gateFade = gateImage == nil ? 2 : 6
+                    gateFadeLength = gateImage == nil ? 3 : 6
+                } else {
+                    out = (gateImage ?? CIImage(color: .black)).cropped(to: extent)
+                }
+            }
+            if gateFade > 0 {
+                let cover = (gateImage ?? CIImage(color: .black)).cropped(to: extent)
+                // (armed, a frame without the fake never shows through the fade: the last one with it)
+                let base = (armed && !result.drewOverlay) ? (lastFakeOut ?? cover) : out
+                out = fade(cover, over: base, alpha: CGFloat(gateFade) / CGFloat(gateFadeLength), extent: extent)
+                gateFade -= 1
+            }
+            // (kept only while the cover is up or fading: a held camera frame ties up one of its buffers)
+            if gating || gateFade > 0 {
+                if result.drewOverlay { lastFakeOut = result.image }
+            } else {
+                lastFakeOut = nil
+            }
+
         }
 
         // Auto re-arm once the real card has been out of view for two seconds (FramePipeline).
@@ -550,9 +614,10 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         }
 
         lock.lock()
+        guard generation == _generation, !_switching else { lock.unlock(); return }
         _latest = out
         _seq &+= 1
-        if result.drewOverlay { _lastFakeShown = now }
+        if visibleFake { _lastFakeShown = now }
         lock.unlock()
 
         if now - lastStatusSent > 0.2, let cb = onStatus {
@@ -560,7 +625,7 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
             let s = result.status
             lock.lock(); let rot = Int(_portraitAngle); lock.unlock()
             let info = "\(Int(extent.width))x\(Int(extent.height)) rot \(rot) \(Int(processMs.rounded())) ms  \(pipeline.tracker.lastDebug.prefix(70))"
-            let st = EngineStatus(tracking: s.tracking, source: s.source, reason: s.reason,
+            let st = EngineStatus(tracking: s.tracking, source: s.source, reason: presentation == "live" ? s.reason : presentation + " " + s.reason,
                                   cardness: s.cardness, armed: armed, fps: fps, info: info)
             DispatchQueue.main.async { cb(st) }
         }
