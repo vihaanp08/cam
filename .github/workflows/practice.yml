@@ -1,0 +1,45 @@
+name: Cam practice build
+on:
+  push:
+    branches: [cam-device-test]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  iphone:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare project
+        run: |
+          brew install xcodegen
+          python3 -m venv .venv
+          .venv/bin/pip install pillow
+          .venv/bin/python scripts/make_icon.py
+          xcodegen generate
+      - name: Build unsigned practice app
+        run: |
+          xcodebuild -scheme Cam -project Cam.xcodeproj -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/Cam.app Payload/
+          test -x Payload/Cam.app/Cam
+          test "$(cat Payload/Cam.app/CamRevision.txt)" = "$(git rev-parse --short=10 HEAD)"
+          zip -qry Cam.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Cam-practice-${{ github.sha }}
+          path: Cam.ipa
+  tracking:
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash scripts/test-camera.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Camera-metrics-${{ github.sha }}
+          path: build/practice-results/*.json

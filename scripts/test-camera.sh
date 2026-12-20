@@ -4,7 +4,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
 out="$work/results"
-mkdir "$out"
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then out="$PWD/build/practice-results"; fi
+mkdir -p "$out"
 echo "Output directory $out"
 python3 -m venv .venv
 py=.venv/bin/python
@@ -24,8 +25,9 @@ for n in 10 20 40 60 80; do
   "$py" harness/gen_synthetic.py "$work/table$n" 30 "table$n"
   "$work/harness" synth "$work/table$n" "$face" "$out/table$n" 0.75 fastopen=1
 done
+index=0
 for kind in main close court entries closecourt warm light tilt rearm; do
-  index=$(("${index:-0}" + 1))
+  index=$((index + 1))
   name="synth$index"
   if [[ $index == 1 ]]; then name=synth; fi
   count=300
