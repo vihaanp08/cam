@@ -28,6 +28,12 @@ for n in 10 20 40 60 80; do
   "$work/harness" synth "$work/table$n" "$face" "$out/table$n" 0.75 fastopen=1
 done
 fi
+if [[ $group == all || $group == stress ]]; then
+  for test in blank switch; do
+    "$py" harness/gen_synthetic.py "$work/$test" 60 "$test"
+    "$work/harness" synth "$work/$test" "$face" "$out/$test" 0.75 fastopen=1
+  done
+fi
 index=0
 for kind in main close court entries closecourt warm light tilt rearm; do
   index=$((index + 1))

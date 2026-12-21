@@ -36,7 +36,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [table, real2b, real2a, s0, s1, s2, real1a, real1b]
+        group: [table, stress, real2b, real2a, s0, s1, s2, real1a, real1b]
     env:
       GROUP: ${{ matrix.group }}
     runs-on: macos-15
@@ -51,6 +51,7 @@ jobs:
           path: |
             build/practice-results/*.json
             build/practice-results/table*_trace.csv
+            build/practice-results/switch_trace.csv
   compare:
     needs: tracking
     runs-on: ubuntu-latest

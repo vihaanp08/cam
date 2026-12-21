@@ -30,6 +30,14 @@ def check(folder, include_table=True):
             print(name, "first live frame", first, result["preview_frames"])
             if result["frames"] != 30 or not 0 <= first <= 15:
                 failures.append(f"{name} missed the half-second target")
+            if result["preview_frames"].get("live", 0) < 15 or result["corner_err_p95_px"] > 0.04 * width * 7.2:
+                failures.append(f"{name} unstable or misplaced")
+        blank = read(folder / "blank.json")
+        if blank["preview_frames"] != {"black": 60}:
+            failures.append("blank card opened preview")
+        change = read(folder / "switch.json")["preview_history"]
+        if len(change) != 60 or any("live" not in change[i:i+15] for i in range(0, 60, 15)):
+            failures.append("lost live tracking through a lighting change")
     return failures
 
 if __name__ == "__main__":

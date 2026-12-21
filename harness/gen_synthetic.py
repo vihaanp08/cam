@@ -626,6 +626,8 @@ def card_grad(u, v):
 
 # Independent cold starts. Width is the nominal face-on fraction of the short side.
 TABLE = {
+    "blank": (0.43, 0.22, (0.8, 0.8, 0.8)),
+    "switch": (0.42, 0.28, (0.8, 0.8, 0.8)),
     "table10": (0.10, 0.06, (0.82, 0.82, 0.82)),
     "table20": (0.20, 0.26, (0.36, 0.36, 0.36)),
     "table40": (0.40, 0.45, (0.94, 0.36, 0.32)),
@@ -663,6 +665,8 @@ def main():
     gts = []
     prev = None
     face_a = np.asarray(face).astype(np.float32)
+    if kind == "blank":
+        face_a[:, :, :3] = PAPER
     yy, xx = np.mgrid[0:face_a.shape[0], 0:face_a.shape[1]]
     U, V = xx / face_a.shape[1], yy / face_a.shape[0]
     gu = np.array([[j / (GRID_U - 1) for j in range(GRID_U)] for _ in range(GRID_V)])
@@ -672,6 +676,8 @@ def main():
         cx, cy, size, rot, tx, ty = script(i, n)
         if kind in TABLE:
             fraction, tilt, room = TABLE[kind]
+            if kind == "switch":
+                room = TABLE[("table80", "table40", "table60", "table20")[i * 4 // n]][2]
             cx, cy = FW / 2 + 8 * math.sin(t * 3), FH / 2 + 4 * math.cos(t * 3)
             size, rot, tx, ty = FW * fraction, 0.05 * math.sin(4 * t), tilt, -tilt / 2
         quad = quad_for(cx, cy, size, rot, tx, ty)

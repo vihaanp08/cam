@@ -149,6 +149,9 @@ final class FramePipeline {
         entryQuiet = 100
         lastShown = nil
         lastDrawn = -1
+        lastCardSeen = -1
+        wasArmed = true
+        revealedAt = -1
         lossHoldSince = nil
     }
 
@@ -190,7 +193,7 @@ final class FramePipeline {
         // A protected screen cannot show earlier entrance frames. While searching,
         // spend those frames on live detection instead of filling a display queue.
         // Leave the fixed-delay scoring path unchanged for baseline comparisons.
-        let direct = Tuning.fastOpening && Tuning.protectedPreview && cfg.adaptiveHeadStart && armed
+        let direct = Tuning.fastOpening && Tuning.protectedPreview && cfg.adaptiveHeadStart
         let maxDelay = direct ? 0 : max(0, min(8, cfg.headStartFrames))
         // The camera reuses its buffers, so keep our own copy while the frame waits to be shown.
         let image = maxDelay > 0 || direct ? (copy(pb).map { CIImage(cvPixelBuffer: $0) } ?? CIImage(cvPixelBuffer: pb))

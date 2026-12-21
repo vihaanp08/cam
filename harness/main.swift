@@ -365,6 +365,7 @@ var frameSize = CGSize.zero
 
 var previewGuard = PreviewGuard()
 var firstLiveFrame = -1
+var previewHistory: [String] = []
 var previewCounts: [String: Int] = [:]
 var trace = "i,drew,source,reason,score,x0,y0,x1,y1,x2,y2,x3,y3,debug,rx0,ry0,rx1,ry1,rx2,ry2,rx3,ry3\n"
 
@@ -384,6 +385,7 @@ func record(_ i: Int, _ out: FramePipeline.Output, _ h: CGFloat, ms: Double) {
     if firstLiveFrame < 0, Tuning.protectedPreview ? action == .live : out.drewOverlay {
         firstLiveFrame = i
     }
+    previewHistory.append(action.rawValue)
     previewCounts[Tuning.protectedPreview ? action.rawValue : "legacy", default: 0] += 1
     drew.append(out.drewOverlay)
     let q = out.quad.map { q in q.points.map { CGPoint(x: $0.x, y: h - $0.y) } }
@@ -572,6 +574,7 @@ if mode == "synth" {
     let metrics: [String: Any] = [
         "frames": gt.frames.count,
         "first_live_frame": firstLiveFrame,
+        "preview_history": previewHistory,
         "preview_frames": previewCounts,
         "first_lock_frame": firstLock,
         "coverage_pct": r2(100 * Double(covered) / Double(max(1, visibleAfterLock))),
@@ -752,6 +755,7 @@ if mode == "synth" {
     let metrics: [String: Any] = [
         "frames": drew.count,
         "first_live_frame": firstLiveFrame,
+        "preview_history": previewHistory,
         "preview_frames": previewCounts,
         "first_lock_frame": firstLock,
         "coverage_after_lock_pct": r2(100 * Double(covered) / Double(max(1, drew.count - firstLock))),

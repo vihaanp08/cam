@@ -155,7 +155,7 @@ final class CameraModel: ObservableObject {
             return
         }
         AVCaptureDeviceAuthorization.request { [weak self] ok in
-            guard ok, let self = self else { return }
+            guard ok, let self = self, self.active else { return }
             self.engine.start()
         }
     }
