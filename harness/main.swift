@@ -340,6 +340,7 @@ if args.count > 6 {
         case "distant": Tuning.distantCards = v != 0
         case "initialcolour": Tuning.initialColour = v != 0
         case "softfinger": Tuning.softFingerMask = v != 0
+        case "repairtilt": Tuning.repairTilt = v != 0
         case "fastopen":
             Tuning.fastOpening = v != 0
             cfg.adaptiveHeadStart = true

@@ -1052,3 +1052,106 @@ enum PlanarTracker {
         return true
     }
 }
+
+extension PlanarTracker {
+    /// Recover a long edge stuck on the index. The two short edges give the 3D
+    /// width direction. The opposite edge fixes depth up to scale by orthogonality.
+    /// Only accept a wider outline when the image supports the predicted line.
+    static func repairLongEdge(_ g: GrayImage, _ q: [CGPoint]) -> [CGPoint]? {
+        guard q.count == 4, q.allSatisfy({ g.contains($0.x, $0.y) }) else { return nil }
+        let f = focalGuess(g), cx = Double(g.w) / 2, cy = Double(g.h) / 2
+        let ratio = trueWidthOverHeight(q, f: f, cx: cx, cy: cy)
+        guard ratio > 0.54, ratio < 0.88 else { return nil }
+        let support = edgeSupport(g, quad: q)
+        let weak = support[1] < support[3] ? 1 : 3
+        guard support[weak] >= 0, support[weak] < 0.91,
+              support[(weak + 2) % 4] >= 0.55 else { return nil }
+        typealias V = SIMD3<Double>
+        func ray(_ i: Int) -> V {
+            let p = q[(weak + i) % 4]
+            return V((p.x - cx) / f, (p.y - cy) / f, 1)
+        }
+        func cross(_ a: V, _ b: V) -> V {
+            V(a.y*b.z - a.z*b.y, a.z*b.x - a.x*b.z, a.x*b.y - a.y*b.x)
+        }
+        func dot(_ a: V, _ b: V) -> Double { a.x*b.x + a.y*b.y + a.z*b.z }
+        let a = ray(1), b = ray(2), c = ray(3), d = ray(0)
+        let axis = cross(cross(b, a), cross(c, d))
+        let denominator = dot(c, axis)
+        guard abs(denominator) > 1e-7 else { return nil }
+        let depth = dot(b, axis) / denominator
+        guard depth > 0.4, depth < 2.5 else { return nil }
+        let height = b - depth * c
+        let scale = (63.0 / 88.0) * sqrt(dot(height, height) / dot(axis, axis))
+        let offset = axis * (dot(a - b, axis) > 0 ? scale : -scale)
+        var candidate = q
+        var expansion = 0.0
+        var tip = weak
+        for (j, v) in [(1, b + offset), (0, depth * c + offset)] {
+            guard v.z > 0.1 else { return nil }
+            let p = CGPoint(x: cx + f * v.x / v.z, y: cy + f * v.y / v.z)
+            guard g.contains(p.x, p.y) else { return nil }
+            let i = (weak + j) % 4
+            let opposite = q[(weak + (j == 1 ? 2 : 3)) % 4]
+            let length = hypot(q[i].x - opposite.x, q[i].y - opposite.y)
+            guard length > 40 else { return nil }
+            let change = hypot(p.x - opposite.x, p.y - opposite.y) / length - 1
+            guard change > -0.075, change < 0.20 else { return nil }
+            if change > expansion { expansion = change; tip = i }
+            candidate[i] = p
+        }
+        guard expansion > 0.025 else { return nil }
+        // A fingertip often hides the middle. Compare only the end which would expand.
+        let other = tip == weak ? weak + 1 : weak
+        func lineHits(_ points: [CGPoint]) -> Int {
+            let p = points[tip], b = points[other % 4]
+            let dx = b.x - p.x, dy = b.y - p.y, length = hypot(dx, dy)
+            guard length > 40 else { return 0 }
+            let nx = Float(-dy / length), ny = Float(dx / length)
+            var hits = 0
+            for i in 1...12 {
+                let t = Double(i) * 0.025
+                let x = Float(p.x + dx * t), y = Float(p.y + dy * t)
+                let gradient = abs(g.sample(x + 3*nx, y + 3*ny) - g.sample(x - 3*nx, y - 3*ny))
+                if gradient > 0.035 { hits += 1 }
+            }
+            return hits
+        }
+        let hits = lineHits(candidate)
+        guard hits >= 8, hits >= lineHits(q) + 3 else { return nil }
+        return candidate
+    }
+}
+
+/// Bridge brief occlusions in card coordinates. A new lock, large motion or a
+/// clearly visible original edge invalidates a previous correction.
+struct EdgeRepair {
+    private var source: [CGPoint] = []
+    private var target: [CGPoint] = []
+    private var age = 0
+
+    mutating func apply(_ g: GrayImage, _ q: [CGPoint]) -> [CGPoint]? {
+        if let fixed = PlanarTracker.repairLongEdge(g, q) {
+            source = q
+            target = fixed
+            age = 0
+            return fixed
+        }
+        guard !source.isEmpty else { return nil }
+        age += 1
+        let width = hypot(q[0].x - q[1].x, q[0].y - q[1].y)
+        let side = source[0] == target[0] ? 1 : 3
+        guard age <= 5, width > 40,
+              zip(source, q).allSatisfy({ hypot($0.x - $1.x, $0.y - $1.y) < 0.25 * width }),
+              PlanarTracker.edgeSupport(g, quad: q)[side] < 0.85,
+              let transform = PlanarTracker.fitHomography(source, q) else {
+            self = EdgeRepair()
+            return nil
+        }
+        let fixed = target.map(transform.apply)
+        guard fixed.allSatisfy({ g.contains($0.x, $0.y) }),
+              zip(fixed, q).allSatisfy({ hypot($0.x - $1.x, $0.y - $1.y) < 0.2 * width }),
+              PlanarTracker.edgeSupport(g, quad: fixed)[side] >= 0.5 else { return nil }
+        return fixed
+    }
+}

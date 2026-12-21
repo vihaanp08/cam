@@ -67,6 +67,7 @@ final class FramePipeline {
 
     private(set) var overlayOn = false
     private var badStreak = 0
+    private var edgeRepair = EdgeRepair()
     private var lastAnalysis: Compositor.Analysis?
     /// Time of the last frame where the card was seen, or -1. (the fake on it, or about to be, or
     /// its back: anything that says the real card is still in front of the camera)
@@ -131,6 +132,7 @@ final class FramePipeline {
 
     func reset() {
         tracker.reset()
+        edgeRepair = EdgeRepair()
         compositor.resetTemporalState()
         overlayOn = false
         badStreak = 0
@@ -359,7 +361,14 @@ final class FramePipeline {
         slot.entering = tracker.lastEntering
 
         switch state {
-        case .locked(let q):
+        case .locked(let tracked):
+            var q = tracked
+            if tracker.stableFrames <= 1 || tracker.lastWasCorrection { edgeRepair = EdgeRepair() }
+            if Tuning.repairTilt, let view = slot.view, let gray = view.pyramid.first,
+               let fixed = edgeRepair.apply(gray, tracked.points.map(view.toGray)) {
+                q = Quad(fixed.map(view.toCI))
+                slot.status.debug += " repaired"
+            }
             slot.status.tracking = "locked"
             slot.quad = q
             var a = compositor.analyze(frame: frame, quad: q)
