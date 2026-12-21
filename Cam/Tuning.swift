@@ -3,6 +3,7 @@ import Foundation
 /// Tunable numbers gathered in one place, so the test harness can try other values against the
 /// same footage. The app always runs with these defaults.
 enum Tuning {
+    static var guardedTriggers = true
     static var fastOpening = true
     static var softFingerMask = true
     static var initialColour = true
@@ -127,6 +128,7 @@ struct PreviewGuard {
     enum Action: String { case live, black, fade, frozen, revealed }
     private var consecutive = 0
     private var lastVerified: Double?
+    private var previousTime: Double?
     private(set) var fadeFrames = 0
 
     mutating func next(armed: Bool, verified: Bool, time: Double) -> Action {
@@ -137,8 +139,12 @@ struct PreviewGuard {
         if let last = lastVerified, time < last || time - last >= Tuning.keepSeconds {
             self = PreviewGuard()
         }
+        if let previous = previousTime, time <= previous || time - previous > 0.4 {
+            consecutive = 0
+        }
+        previousTime = time
         consecutive = verified ? consecutive + 1 : 0
-        if verified && (lastVerified != nil || consecutive >= 3) {
+        if verified && (lastVerified.map { time - $0 < 0.25 } == true || consecutive >= 3) {
             if lastVerified == nil { fadeFrames = 3 }
             lastVerified = time
             fadeFrames = max(0, fadeFrames - 1)

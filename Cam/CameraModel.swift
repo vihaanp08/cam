@@ -77,12 +77,14 @@ final class CameraModel: ObservableObject {
         // heard: the very next frame shows it, without waiting for the main thread; `trigger` then
         // does the rest)
         let cam = engine
-        snap.onSnapNow = { [weak cam] in
-            cam?.noteSnap()
-            guard let cam = cam, cam.isArmed, cam.isShowingFake else { return }
-            cam.setArmed(false, source: "snap")
+        snap.onSnapNow = { [weak cam, weak self] in
+            guard cam?.acceptSnap() == true else { return }
+            DispatchQueue.main.async {
+                guard let self = self, !self.engine.isArmed, self.armed else { return }
+                self.armed = false
+                if self.settings.haptics { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+            }
         }
-        snap.onSnap = { [weak self] in self?.trigger(source: "snap") }
         snap.onLevel = { [weak self] lvl in
             guard let self = self, self.meterActive else { return }
             DispatchQueue.main.async { self.snapLevel = max(lvl, self.snapLevel * 0.85) }
@@ -159,17 +161,8 @@ final class CameraModel: ObservableObject {
     // MARK: - Triggers
 
     func trigger(source: String) {
-        if source == "snap" {
-            // (the snap may already have shown the real card from the audio thread: see init)
-            guard armed else { return }
-            if engine.isArmed {
-                // A snap only counts while the fake card is actually on screen, so a stray noise with
-                // no card in view can't quietly disarm the trick. (Buttons always work.)
-                guard engine.isShowingFake else { return }
-            }
-        } else {
-            guard engine.isArmed else { return }
-        }
+        guard engine.isArmed else { return }
+        if Tuning.guardedTriggers && source != "settings" && !engine.isShowingFake { return }
         engine.setArmed(false, source: source)
         armed = false
         if settings.haptics {

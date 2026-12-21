@@ -33,10 +33,14 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     private var _snapCount = 0
     private var recorder: AttemptRecorder?
 
-    func noteSnap() {
+    func acceptSnap() -> Bool {
         lock.lock()
+        defer { lock.unlock() }
         _snapCount += 1
-        lock.unlock()
+        guard _armed, !_switching, CACurrentMediaTime() - _lastFakeShown < 0.4 else { return false }
+        _armed = false
+        _trigger = "snap"
+        return true
     }
 
     func recordAttempt(completion: @escaping (String) -> Void) {
@@ -250,6 +254,7 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         }
         sessionQueue.async {
             if self.session.inputs.isEmpty { self.configure(position: self.position) }
+            self.videoQueue.async { self.pipeline.reset() }
             self.beginGate(cover: nil)
             if !self.session.isRunning { self.session.startRunning() }
         }
@@ -267,6 +272,7 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         // Freeze a blurred copy of the current view as cover, like a normal camera flip.
         if Tuning.protectedPreview {
             lock.lock()
+            guard !_switching else { lock.unlock(); return }
             _switching = true
             resetCoverLocked()
             lock.unlock()
@@ -652,6 +658,7 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         _latest = out
         _seq &+= 1
         if visibleFake { _lastFakeShown = now }
+        else if Tuning.guardedTriggers { _lastFakeShown = -1 }
         let trigger = _trigger, snapCount = _snapCount, shownArmed = _armed
         lock.unlock()
 
