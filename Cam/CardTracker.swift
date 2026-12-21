@@ -263,7 +263,11 @@ final class CardTracker {
         let dt = lastTime < 0 ? 1.0 / 30 : min(0.2, max(0.001, time - lastTime))
         lastTime = time
 
-        let buffer = analysisBuffer(fullBuffer)
+        let cast = Tuning.initialColour && Tuning.colouredLight && Tuning.cardWhiteBalance
+            ? Self.venueCast(fullBuffer) : nil
+        let buffer = analysisBuffer(fullBuffer, cast: cast)
+        // The tracker works in corrected colours. The compositor samples the original frame.
+        defer { if let cast = cast { lastWhite = cast } }
         let gray = useFlowTracker ? renderGray(buffer) : nil
         // CPU view of the analysis frame's colours, for the "is this paper?" checks.
         var paper = PaperReader(buffer, topDown: rowsTopDown ?? true)
@@ -285,16 +289,6 @@ final class CardTracker {
         if Tuning.cardWhiteBalance, let w = newerSeen ?? freshWhite, CardTracker.lightCast(w) > 0.25 {
             paper = paper?.withGain(CardTracker.lightGains(w))
             lastWhite = w
-        }
-        // A saturated room can hide the ink before Vision has any outline.
-        // Normalize for candidate search only. Never store a scene estimate as learned paper.
-        if Tuning.initialColour, Tuning.cardWhiteBalance, Tuning.colouredLight,
-           lastWhite == nil, freshWhite == nil, let pr = paper,
-           let cast = CardTracker.sceneChroma(pr),
-           cast.0 > 0.48, cast.1 > -0.45, abs(cast.0) + abs(cast.1) > 0.72 {
-            let estimate = (100 * exp(cast.0), 100.0, 100 * exp(cast.1))
-            paper = pr.withGain(CardTracker.lightGains(estimate))
-            lastWhite = estimate
         }
         let pyramid = gray?.pyramid(levels: 4)
         let gw = CGFloat(gray?.w ?? 1), gh = CGFloat(gray?.h ?? 1)
@@ -429,7 +423,7 @@ final class CardTracker {
                 // coloured light the card was never found again.)
                 let lightStale = frameIndex - whiteRefFrame > 45
                 let relight = Tuning.colouredLight && cardPicture != nil
-                if Tuning.cardWhiteBalance, grayQuad == nil, !(lastWhite != nil && freshWhite == nil && newerSeen == nil), lightStale || (relight && frameIndex - whiteRefFrame > 6),
+                if Tuning.cardWhiteBalance, grayQuad == nil, lightStale || (relight && frameIndex - whiteRefFrame > 6),
                    let pr = paper {
                     var bestShape = 0.0
                     var light: (Double, Double, Double)?
@@ -2436,12 +2430,45 @@ final class CardTracker {
 
     // MARK: - Helpers
 
+    /// Estimate a strong red or purple wash from high channel percentiles.
+    /// Independent samples let bright neutral areas outweigh a hand across the centre.
+    private static func venueCast(_ pb: CVPixelBuffer) -> (Double, Double, Double)? {
+        guard let reader = PaperReader(pb, topDown: true) else { return nil }
+        defer { reader.unlock() }
+        var r = [Int](repeating: 0, count: 256), g = r, b = r
+        var count = 0, tinted = 0
+        for y in stride(from: 0, to: reader.h, by: max(1, reader.h / 32)) {
+            for x in stride(from: 0, to: reader.w, by: max(1, reader.w / 24)) {
+                guard let rgb = reader.colorAt(x, y) else { continue }
+                let red = Int(rgb.0), green = Int(rgb.1), blue = Int(rgb.2)
+                if max(red, green, blue) < 42 { continue }
+                r[red] += 1
+                g[green] += 1
+                b[blue] += 1
+                count += 1
+                if red * 10 > green * 15 && blue * 10 > green * 6 { tinted += 1 }
+            }
+        }
+        guard count >= 80, tinted * 2 > count else { return nil }
+        func bright(_ bins: [Int]) -> Double {
+            var n = 0
+            for i in (1...255).reversed() {
+                n += bins[i]
+                if n * 100 >= count * 4 { return Double(i) }
+            }
+            return 1
+        }
+        let red = bright(r), green = bright(g), blue = bright(b)
+        guard green > 35, blue > 35, red > 1.5 * green else { return nil }
+        return (red, green, blue)
+    }
+
     /// A reduced-size copy of the frame for Vision (same aspect ratio, so normalized results map back).
-    private func analysisBuffer(_ pb: CVPixelBuffer) -> CVPixelBuffer {
+    private func analysisBuffer(_ pb: CVPixelBuffer, cast: (Double, Double, Double)?) -> CVPixelBuffer {
         let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb)
         var scale = analysisScale
         if let side = analysisLongSide, side > 64 { scale = min(1, side / CGFloat(max(w, h, 1))) }
-        guard scale < 0.999 else { return pb }
+        guard scale < 0.999 || cast != nil else { return pb }
         let tw = max(64, Int((CGFloat(w) * scale).rounded()) & ~1)
         let th = max(64, Int((CGFloat(h) * scale).rounded()) & ~1)
         if pool == nil || tw != poolW || th != poolH {
@@ -2460,8 +2487,17 @@ final class CardTracker {
         var out: CVPixelBuffer?
         CVPixelBufferPoolCreatePixelBuffer(nil, pool, &out)
         guard let o = out else { return pb }
-        let img = CIImage(cvPixelBuffer: pb)
+        var img = CIImage(cvPixelBuffer: pb)
             .transformed(by: CGAffineTransform(scaleX: CGFloat(tw) / CGFloat(w), y: CGFloat(th) / CGFloat(h)))
+        if let c = cast {
+            // Core Image works in linear light. Limit amplification of dark channel noise.
+            func gain(_ v: Double) -> CGFloat { CGFloat(min(12, pow(231 / v, 2.2))) }
+            img = img.applyingFilter("CIColorMatrix", parameters: [
+                "inputRVector": CIVector(x: gain(c.0), y: 0, z: 0, w: 0),
+                "inputGVector": CIVector(x: 0, y: gain(c.1), z: 0, w: 0),
+                "inputBVector": CIVector(x: 0, y: 0, z: gain(c.2), w: 0)
+            ])
+        }
         ciContext.render(img, to: o)
         return o
     }

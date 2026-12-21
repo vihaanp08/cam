@@ -39,7 +39,8 @@ jobs:
         group: [table, stress, real2b, real2a, s0, s1, s2, real1a, real1b]
     env:
       GROUP: ${{ matrix.group }}
-    runs-on: macos-15
+    # Keep the historical comparisons on the architecture used for ecb4c48.
+    runs-on: ${{ (matrix.group == 'table' || matrix.group == 'stress') && 'macos-15' || 'macos-15-intel' }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
