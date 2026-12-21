@@ -33,6 +33,12 @@ jobs:
           name: Cam-practice-${{ github.sha }}
           path: Cam.ipa
   tracking:
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [table, real2b, real2a, s0, s1, s2, real1a, real1b]
+    env:
+      GROUP: ${{ matrix.group }}
     runs-on: macos-15
     timeout-minutes: 120
     steps:
@@ -41,5 +47,18 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Camera-metrics-${{ github.sha }}
-          path: build/practice-results/*.json
+          name: metrics-${{ matrix.group }}-${{ github.sha }}
+          path: |
+            build/practice-results/*.json
+            build/practice-results/table*_trace.csv
+  compare:
+    needs: tracking
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: metrics-*
+          merge-multiple: true
+          path: results
+      - run: python3 harness/check_results.py results
