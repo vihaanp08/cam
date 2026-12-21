@@ -10,7 +10,7 @@ echo "Output directory $out"
 python3 -m venv .venv
 py=.venv/bin/python
 "$py" -m pip install -q pillow numpy
-swiftc Cam/Tuning.swift tests/main.swift -o "$work/preview"
+swiftc Cam/Tuning.swift Cam/SnapClassifier.swift tests/main.swift -o "$work/preview"
 "$work/preview"
 swiftc -O -g -o "$work/harness" \
   Cam/Tuning.swift Cam/Geometry.swift Cam/PlanarTracker.swift Cam/InkFinder.swift Cam/CardTracker.swift Cam/Compositor.swift Cam/FramePipeline.swift Cam/Settings.swift \

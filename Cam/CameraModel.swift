@@ -49,8 +49,12 @@ final class CameraModel: ObservableObject {
     var isVideoMode: Bool { ["TIME-LAPSE", "SLO-MO", "CINEMATIC", "VIDEO"].contains(modes[modeIndex]) }
 
     /// Read from the audio thread; only feed the level meter when someone can see it.
+    private var active = false
     private var meterActive = false
-    private func updateMeter() { meterActive = settings.debug || settingsVisible }
+    private func updateMeter() {
+        meterActive = settings.debug || settingsVisible
+        engine.allowSnap(active && settings.snapEnabled && !settingsVisible)
+    }
 
     /// Screen size and the 3:4 photo area on it (set by the layout).
     var viewSize = CGSize(width: 402, height: 874)
@@ -74,8 +78,7 @@ final class CameraModel: ObservableObject {
             position = .front
         }
         // (the real card goes on screen straight from the audio thread, the moment the snap is
-        // heard: the very next frame shows it, without waiting for the main thread; `trigger` then
-        // does the rest)
+        // heard. Only accepted snaps update the controls on the main thread.)
         let cam = engine
         snap.onSnapNow = { [weak cam, weak self] in
             guard cam?.acceptSnap() == true else { return }
@@ -109,7 +112,7 @@ final class CameraModel: ObservableObject {
         }
         Tuning.tiltHold = settings.steadyHold
         snap.sensitivity = settings.snapSensitivity
-        if settings.snapEnabled { snap.start() } else { snap.stop() }
+        if active && settings.snapEnabled { snap.start() } else { snap.stop() }
         let buttonsOn = settings.buttonsEnabled
         MainActor.assumeIsolated { previewView?.setHardwareButtonsEnabled(buttonsOn) }
         updateMeter()
@@ -136,6 +139,9 @@ final class CameraModel: ObservableObject {
     }
 
     func start() {
+        active = true
+        if settings.snapEnabled { snap.start() }
+        updateMeter()
         // Opening the app always starts armed (the fake card ready).
         engine.setArmed(true)
         armed = true
@@ -155,6 +161,9 @@ final class CameraModel: ObservableObject {
     }
 
     func stop() {
+        active = false
+        updateMeter()
+        snap.stop()
         engine.stop()
     }
 
@@ -183,7 +192,7 @@ final class CameraModel: ObservableObject {
     /// (revealed + double press = re-armed, and it stays armed).
     private var lastButtonChange: CFTimeInterval = -10
     func hardwareButtonPressed() {
-        guard settings.buttonsEnabled else { return }
+        guard active, !settingsVisible, settings.buttonsEnabled else { return }
         let now = CACurrentMediaTime()
         // (also drops the same press arriving twice, once from each way of hearing the buttons: those
         // come within a tenth of a second; a quick second press to put the fake back is kept)

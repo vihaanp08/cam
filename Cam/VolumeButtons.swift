@@ -9,6 +9,8 @@ final class VolumeButtons {
     var onPress: (() -> Void)?
     private var observation: NSKeyValueObservation?
     private let volumeView = MPVolumeView(frame: CGRect(x: -2000, y: -2000, width: 10, height: 10))
+    private var routeObserver: NSObjectProtocol?
+    private var routeID = ""
     private var baseline: Float = 0.5
     private var ignoreUntil: CFTimeInterval = 0
 
@@ -28,6 +30,15 @@ final class VolumeButtons {
         try? session.setActive(true)
         guard observation == nil else { return }
         baseline = session.outputVolume
+        routeID = session.currentRoute.outputs.first?.uid ?? ""
+        routeObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.routeChangeNotification, object: session, queue: .main
+        ) { [weak self] _ in
+            guard let self = self else { return }
+            self.routeID = session.currentRoute.outputs.first?.uid ?? ""
+            self.baseline = session.outputVolume
+            self.ignoreUntil = CACurrentMediaTime() + 0.4
+        }
         // At full or zero volume one of the buttons wouldn't change anything: start in the middle.
         if baseline > 0.9 || baseline < 0.1 {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.setVolume(0.5) }
@@ -39,11 +50,22 @@ final class VolumeButtons {
     }
 
     private func changed(to v: Float) {
+        let session = AVAudioSession.sharedInstance()
+        let current = session.currentRoute.outputs.first?.uid ?? ""
+        if Tuning.guardedTriggers && (current != routeID || UIApplication.shared.applicationState != .active) {
+            routeID = current
+            baseline = v
+            return
+        }
         // our own reset of the volume, not a press
         if CACurrentMediaTime() < ignoreUntil { return }
         guard abs(v - baseline) > 0.001 else { return }
         onPress?()
         setVolume(baseline)
+    }
+
+    deinit {
+        if let routeObserver = routeObserver { NotificationCenter.default.removeObserver(routeObserver) }
     }
 
     private func setVolume(_ v: Float) {

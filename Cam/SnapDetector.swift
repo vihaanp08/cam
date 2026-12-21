@@ -22,18 +22,11 @@ final class SnapDetector {
     /// Set from the audio thread when audio arrives (read by the start-up check on the main thread).
     private var heardAudio = false
 
-    // Audio-thread state.
-    private var floorLevel: Float = 0.002
-    private var hpPrevIn: Float = 0
-    private var hpPrevOut: Float = 0
-    private var lastTrigger: CFTimeInterval = 0
-    /// Recent block levels (a ring, about a quarter of a second), and room to sort a copy of them.
-    private var history = [Float](repeating: 0, count: 96)
-    private var historyCount = 0
-    private var historyNext = 0
-    private var sorted = [Float](repeating: 0, count: 96)
+    private var requested = false
+    private var classifier = SnapClassifier()
 
     func start() {
+        requested = true
         guard !running else { return }
         AVAudioApplication.requestRecordPermission { [weak self] granted in
             guard granted else { return }
@@ -42,6 +35,11 @@ final class SnapDetector {
     }
 
     func stop() {
+        requested = false
+        stopEngine()
+    }
+
+    private func stopEngine() {
         guard running else { return }
         engine.stop()
         engine.inputNode.removeTap(onBus: 0)
@@ -54,7 +52,7 @@ final class SnapDetector {
     }
 
     private func startEngine() {
-        guard !running else { return }
+        guard requested, !running else { return }
         let session = AVAudioSession.sharedInstance()
         do {
             try session.setCategory(.playAndRecord, mode: .measurement,
@@ -80,12 +78,13 @@ final class SnapDetector {
             engine.detach(old)
             sink = nil
         }
+        classifier = SnapClassifier()
         heardAudio = false
         if usingTap || format.commonFormat != .pcmFormatFloat32 {
             usingTap = true
             input.installTap(onBus: 0, bufferSize: 256, format: format) { [weak self] buf, _ in
                 guard let ch = buf.floatChannelData?[0], buf.frameLength > 0 else { return }
-                self?.process(ch, count: Int(buf.frameLength), step: 1,
+                self?.process(ch, count: Int(buf.frameLength), step: format.isInterleaved ? Int(format.channelCount) : 1,
                               seconds: Double(buf.frameLength) / sampleRate, alpha: a)
             }
         } else {
@@ -138,100 +137,25 @@ final class SnapDetector {
     }
 
     private func restart() {
-        stop()
+        guard requested else { return }
+        stopEngine()
         startEngine()
     }
 
-    // A candidate waiting to be confirmed: a snap dies away within a few tens of milliseconds,
-    // voices, music, knocks and rustling don't. The loudest block of the first 10 ms is the snap;
-    // what comes after that is its tail.
-    private var pendingRMS: Float = 0
-    private var pendingAge: Double = -1        // seconds since the candidate, -1 = none
-    private var pendingTail: Float = 0         // loudest block after the first 10 ms
-
-    /// Median of the recent block levels (the background).
-    private func background() -> Float {
-        guard historyCount > 0 else { return floorLevel }
-        for k in 0..<historyCount { sorted[k] = history[k] }
-        // (insertion sort: a few dozen numbers, no allocation on the audio thread)
-        var i = 1
-        while i < historyCount {
-            let v = sorted[i]
-            var j = i - 1
-            while j >= 0 && sorted[j] > v {
-                sorted[j + 1] = sorted[j]
-                j -= 1
-            }
-            sorted[j + 1] = v
-            i += 1
-        }
-        return sorted[historyCount / 2]
-    }
-
-    private func process(_ ch: UnsafePointer<Float>, count n: Int, step: Int, seconds blockSeconds: Double, alpha a: Float) {
-        guard n > 0 else { return }
+    private func process(_ ch: UnsafePointer<Float>, count n: Int, step: Int, seconds duration: Double, alpha a: Float) {
+        guard n > 0, duration > 0 else { return }
         heardAudio = true
-
-        var peak: Float = 0
-        var energy: Float = 0, fullEnergy: Float = 0
-        var pin = hpPrevIn, pout = hpPrevOut
-        var i = 0
-        while i < n {
-            let x = ch[i * step]
-            let y = a * (pout + x - pin)
-            pin = x; pout = y
-            let ay = abs(y)
-            if ay > peak { peak = ay }
-            energy += y * y
-            fullEnergy += x * x
-            i += 1
-        }
-        hpPrevIn = pin; hpPrevOut = pout
-        let rms = sqrt(energy / Float(n))
-        let fullRMS = sqrt(fullEnergy / Float(n))
-
-        // Background: median of the last quarter second.
-        let bg = background()
-        let window = min(history.count, max(8, Int(0.25 / max(blockSeconds, 1e-4))))
-        history[historyNext] = rms
-        historyNext = (historyNext + 1) % window
-        historyCount = min(historyCount + 1, window)
-        floorLevel = 0.995 * floorLevel + 0.005 * rms
-
-        let s = Float(min(max(sensitivity, 0), 1))
-        let jump: Float = 22 - 12 * s            // how far above the background (22x ... 10x)
-        let absMin: Float = 0.12 - 0.07 * s      // minimum high-passed peak
-        let crest = rms > 0 ? peak / rms : 0     // impulsiveness
-
+        // Tap fallback may deliver 100 ms together. Keep onset and tail separate.
+        let chunks = max(1, Int((duration / 0.005).rounded()))
         let now = CACurrentMediaTime()
-        if let cb = onLevel { cb(min(1, peak / max(absMin * 2, 1e-4))) }
-
-        // Confirm or reject a waiting candidate (30 ms after it: the reveal follows the snap that
-        // much later, where it waited 60 ms before).
-        if pendingAge >= 0 {
-            pendingAge += blockSeconds
-            if pendingAge <= 0.010 {
-                pendingRMS = max(pendingRMS, rms)
-            } else {
-                pendingTail = max(pendingTail, rms)
-            }
-            if pendingTail > 0.35 * pendingRMS {
-                pendingAge = -1                  // still loud: not a snap
-            } else if pendingAge >= 0.03 {
-                pendingAge = -1
-                lastTrigger = now
-                onSnapNow?()
-            }
-            return
-        }
-
-        let sharp = peak > absMin && rms > jump * max(bg, 0.0005) && crest > 2.4
-        // Snaps are mostly high-pitched; knocks, bumps and voices are mostly low.
-        let bright = fullRMS > 0 && rms / fullRMS > 0.45
-        if sharp, bright, now - lastTrigger > 0.8 {
-            pendingRMS = rms
-            pendingAge = 0
-            pendingTail = 0
+        for k in 0..<chunks {
+            let start = n * k / chunks, end = n * (k + 1) / chunks
+            let seconds = duration * Double(end - start) / Double(n)
+            let t = now - duration * Double(n - end) / Double(n)
+            let confirmed = classifier.process(ch.advanced(by: start * step), count: end - start, step: step,
+                                               seconds: seconds, alpha: a, sensitivity: sensitivity, now: t)
+            onLevel?(classifier.level)
+            if confirmed { onSnapNow?() }
         }
     }
 }

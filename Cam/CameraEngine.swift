@@ -31,13 +31,20 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     private var _armed = true
     private var _trigger = ""
     private var _snapCount = 0
+    private var _allowSnap = false
+
+    func allowSnap(_ enabled: Bool) {
+        lock.lock()
+        _allowSnap = enabled
+        lock.unlock()
+    }
     private var recorder: AttemptRecorder?
 
     func acceptSnap() -> Bool {
         lock.lock()
         defer { lock.unlock() }
         _snapCount += 1
-        guard _armed, !_switching, CACurrentMediaTime() - _lastFakeShown < 0.4 else { return false }
+        guard _allowSnap, _armed, !_switching, CACurrentMediaTime() - _lastFakeShown < 0.4 else { return false }
         _armed = false
         _trigger = "snap"
         return true

@@ -1,3 +1,4 @@
+import Foundation
 var guardState = PreviewGuard()
 func expect(_ t: Double, _ verified: Bool, _ action: PreviewGuard.Action, armed: Bool = true) {
     precondition(guardState.next(armed: armed, verified: verified, time: t) == action)
@@ -30,3 +31,21 @@ expect(21.4, true, .fade)
 expect(21.5, true, .live)
 expect(0, true, .black)
 print("Preview checks passed")
+
+func detections(_ stimulus: (Int) -> Float) -> Int {
+    var classifier = SnapClassifier()
+    var count = 0
+    for block in 0..<80 {
+        let samples = (0..<240).map { stimulus((block - 40) * 240 + $0) }
+        if classifier.process(samples, count: 240, step: 1, seconds: 0.005, alpha: 0.753,
+                              sensitivity: 0.55, now: 10 + Double(block) * 0.005) { count += 1 }
+    }
+    return count
+}
+precondition(detections { _ in 0 } == 0)
+precondition(detections { $0 == 0 ? 1 : 0 } == 0)
+precondition(detections { $0 < 0 ? 0 : 0.6 * sin(Float($0) * 0.03) } == 0)
+precondition(detections { $0 < 0 ? 0 : 0.6 * sin(Float($0) * 1.5) } == 0)
+precondition(detections { (0..<28).contains($0) ? 0.8 * sin(Float($0) * 1.5) : 0 } == 1)
+precondition(detections { $0 >= 0 && $0 % 240 < 28 ? 0.8 * sin(Float($0) * 1.5) : 0 } == 0)
+print("Synthetic audio checks passed")
