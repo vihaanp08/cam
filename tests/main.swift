@@ -49,3 +49,23 @@ precondition(detections { $0 < 0 ? 0 : 0.6 * sin(Float($0) * 1.5) } == 0)
 precondition(detections { (0..<28).contains($0) ? 0.8 * sin(Float($0) * 1.5) : 0 } == 1)
 precondition(detections { $0 >= 0 && $0 % 240 < 28 ? 0.8 * sin(Float($0) * 1.5) : 0 } == 0)
 print("Synthetic audio checks passed")
+
+for (i, phrase) in SpokenCard.phrases.enumerated() {
+    let card = SpokenCard(phrase.uppercased() + ".")
+    precondition(card?.rank == i / 4 + 1 && card?.suit == i % 4)
+}
+precondition(SpokenCard("7 of clubs") == SpokenCard("seven of clubs"))
+for text in ["seven", "queen of spades or ace of clubs", "of clubs", "11 of hearts", "king of hearts no", "two of diamonds two"] {
+    precondition(SpokenCard(text) == nil)
+}
+print("Spoken card parser checks passed")
+
+var warm = PreviewGuard()
+for i in 0..<30 {
+    precondition(warm.next(armed: true, verified: false, time: Double(i)/30, warm: true) == .black)
+}
+for i in 30...32 {
+    precondition(warm.next(armed: true, verified: true, time: Double(i)/30, warm: true) == (i == 32 ? .live : .black))
+}
+precondition(warm.next(armed: true, verified: false, time: 1.1) == .frozen)
+print("Warm reset checks passed")

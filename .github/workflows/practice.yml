@@ -33,6 +33,7 @@ jobs:
           name: Cam-practice-${{ github.sha }}
           path: Cam.ipa
   tracking:
+    needs: iphone
     strategy:
       fail-fast: false
       matrix:

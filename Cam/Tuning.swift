@@ -7,6 +7,7 @@ enum Tuning {
     static var guardedTriggers = true
     static var fastOpening = true
     static var softFingerMask = true
+    static var dimAnalysis = true
     static var initialColour = true
     static var distantCards = true
     static var protectedPreview = true
@@ -132,7 +133,7 @@ struct PreviewGuard {
     private var previousTime: Double?
     private(set) var fadeFrames = 0
 
-    mutating func next(armed: Bool, verified: Bool, time: Double) -> Action {
+    mutating func next(armed: Bool, verified: Bool, time: Double, warm: Bool = false) -> Action {
         guard armed else {
             self = PreviewGuard()
             return .revealed
@@ -146,7 +147,7 @@ struct PreviewGuard {
         previousTime = time
         consecutive = verified ? consecutive + 1 : 0
         if verified && (lastVerified.map { time - $0 < 0.25 } == true || consecutive >= 3) {
-            if lastVerified == nil { fadeFrames = 3 }
+            if lastVerified == nil { fadeFrames = warm ? 0 : 3 }
             lastVerified = time
             fadeFrames = max(0, fadeFrames - 1)
             return fadeFrames > 0 ? .fade : .live

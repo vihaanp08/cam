@@ -51,7 +51,8 @@ targets:
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         NSCameraUsageDescription: "Cam uses the camera to take photos."
-        NSMicrophoneUsageDescription: "Cam listens for a snap to take its shot."
+        NSMicrophoneUsageDescription: "Cam listens for finger snaps and for a card name when you request it."
+        NSSpeechRecognitionUsageDescription: "Cam recognizes a spoken playing card on this device when you request it."
         NSPhotoLibraryAddUsageDescription: "Cam saves your photos to your library."
         NSPhotoLibraryUsageDescription: "Cam shows your latest photo next to the shutter."
 schemes:

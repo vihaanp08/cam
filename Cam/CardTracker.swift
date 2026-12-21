@@ -2449,7 +2449,7 @@ final class CardTracker {
                 if red * 10 > green * 15 && blue * 10 > green * 6 { tinted += 1 }
             }
         }
-        guard count >= 80, tinted * 2 > count else { return nil }
+        guard count >= 80, Tuning.dimAnalysis || tinted * 2 > count else { return nil }
         func bright(_ bins: [Int]) -> Double {
             var n = 0
             for i in (1...255).reversed() {
@@ -2459,7 +2459,14 @@ final class CardTracker {
             return 1
         }
         let red = bright(r), green = bright(g), blue = bright(b)
-        guard green > 35, blue > 35, red > 1.5 * green else { return nil }
+        // Lift dim, neutral scenes only in the detection copy. Use a common
+        // gain so that suit colors and the original camera exposure are preserved.
+        let peak = max(red, green, blue)
+        if Tuning.dimAnalysis, peak < 115, peak < 1.32 * min(red, green, blue) {
+            let reference = max(84, peak * 1.2)
+            return (reference, reference, reference)
+        }
+        guard tinted * 2 > count, green > 35, blue > 35, red > 1.5 * green else { return nil }
         return (red, green, blue)
     }
 

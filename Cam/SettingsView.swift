@@ -24,6 +24,13 @@ struct SettingsView: View {
                     }
                 }
 
+                Section("Voice selection") {
+                    Button(model.listening ? "Cancel" : "Name a card") { model.toggleVoice() }
+                    if !model.voiceMessage.isEmpty { Text(model.voiceMessage) }
+                    Text("Before the first lock or after a reveal, tap once with two fingers. After the light tap, say “queen of hearts”. On-device US English only. After a reveal, press volume to reset.")
+                        .font(.footnote)
+                }
+
                 Section("Fake card (what they see first)") {
                     Picker("Card", selection: Binding(
                         get: { s.importedFace ?? "" },

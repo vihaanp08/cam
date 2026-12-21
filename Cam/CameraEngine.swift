@@ -23,6 +23,26 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
 
     // Shared state (guarded by `lock`)
     private let lock = NSLock()
+    private var resetPicture: CIImage?
+    private var opened = false
+    private var choosing = false
+
+    // Reserve the next opening atomically, including frames already in flight.
+    func beginChoice() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard !choosing, !_switching, !_armed || !opened else { return false }
+        choosing = true
+        _generation &+= 1
+        return true
+    }
+
+    func endChoice() {
+        lock.lock()
+        choosing = false
+        _generation &+= 1
+        lock.unlock()
+    }
+
     private var _latest: CIImage?
     private var _seq = 0
     private var _config = RenderConfig()
@@ -198,17 +218,19 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     func setArmed(_ armed: Bool, source: String = "") {
         lock.lock()
         if armed != _armed { _trigger = armed ? "rearm" : source }
-        if armed && !_armed && Tuning.protectedPreview { resetCoverLocked() }
+        if armed && !_armed && Tuning.protectedPreview { resetCoverLocked(keepPicture: true) }
         _armed = armed
         lock.unlock()
     }
 
-    private func resetCoverLocked() {
+    private func resetCoverLocked(keepPicture: Bool = false) {
+        resetPicture = keepPicture ? _latest : nil
+        opened = false
         _generation &+= 1
         _gateUntilReady = true
         _lastFakeShown = -1
         _gateImage = nil
-        if let extent = _latest?.extent {
+        if !keepPicture, let extent = _latest?.extent {
             _latest = CIImage(color: .black).cropped(to: extent)
             _seq &+= 1
         }
@@ -554,6 +576,7 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         lock.lock()
         guard !_switching else { lock.unlock(); return }
         let generation = _generation
+        let reset = resetPicture
         let cfg = _config
         let armed = _armed
         let mirrored = cfg.mirror && _position == .front
@@ -594,14 +617,15 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
                 previewGuard = PreviewGuard()
                 protectedFrame = nil
             }
-            let action = previewGuard.next(armed: isArmed, verified: result.verified, time: t)
+            let action = previewGuard.next(armed: isArmed, verified: result.verified, time: t, warm: reset != nil)
             presentation = action.rawValue
             let black = CIImage(color: .black).cropped(to: extent)
             visibleFake = action == .live || (action == .frozen && previewGuard.fadeFrames == 0)
             switch action {
             case .black:
                 protectedFrame = nil
-                out = black
+                out = reset ?? black
+                if reset != nil { presentation = "reset" }
             case .revealed:
                 protectedFrame = nil
             case .frozen:
@@ -661,7 +685,11 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         }
 
         lock.lock()
-        guard generation == _generation, !_switching else { lock.unlock(); return }
+        guard generation == _generation, !_switching, !(choosing && _armed) else { lock.unlock(); return }
+        if presentation == "fade" || visibleFake {
+            opened = true
+            resetPicture = nil
+        }
         _latest = out
         _seq &+= 1
         if visibleFake { _lastFakeShown = now }
