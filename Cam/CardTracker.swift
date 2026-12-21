@@ -216,6 +216,13 @@ final class CardTracker {
 
     func reset() {
         smoother.reset()
+        everLocked = false
+        whiteRef = nil
+        sceneRef = nil
+        seenWhite = nil
+        lastWhite = nil
+        whiteRefFrame = -1000
+        seenWhiteFrame = -1000
         lastQuad = nil
         lastTime = -1
         framesSinceSeen = 0
@@ -256,8 +263,6 @@ final class CardTracker {
         let dt = lastTime < 0 ? 1.0 / 30 : min(0.2, max(0.001, time - lastTime))
         lastTime = time
 
-        // Give a distant card more pixels for index/edge checks on periodic search frames.
-        // Keep flow on a consistent pyramid by using full resolution only for Vision below.
         let buffer = analysisBuffer(fullBuffer)
         let gray = useFlowTracker ? renderGray(buffer) : nil
         // CPU view of the analysis frame's colours, for the "is this paper?" checks.
@@ -280,6 +285,16 @@ final class CardTracker {
         if Tuning.cardWhiteBalance, let w = newerSeen ?? freshWhite, CardTracker.lightCast(w) > 0.25 {
             paper = paper?.withGain(CardTracker.lightGains(w))
             lastWhite = w
+        }
+        // A saturated room can hide the ink before Vision has any outline.
+        // Normalize for candidate search only. Never store a scene estimate as learned paper.
+        if Tuning.initialColour, Tuning.cardWhiteBalance, Tuning.colouredLight,
+           lastWhite == nil, freshWhite == nil, let pr = paper,
+           let cast = CardTracker.sceneChroma(pr),
+           cast.0 > 0.48, cast.1 > -0.45, abs(cast.0) + abs(cast.1) > 0.72 {
+            let estimate = (100 * exp(cast.0), 100.0, 100 * exp(cast.1))
+            paper = pr.withGain(CardTracker.lightGains(estimate))
+            lastWhite = estimate
         }
         let pyramid = gray?.pyramid(levels: 4)
         let gw = CGFloat(gray?.w ?? 1), gh = CGFloat(gray?.h ?? 1)
@@ -401,14 +416,7 @@ final class CardTracker {
         // (the light measured at detection this frame, on a card found with a clear cast)
         var detectedLight: (Double, Double, Double)?
         if runDetect {
-            var cands = detectCandidates(buffer, w: W, h: H)
-            if Tuning.distantCards, grayQuad == nil, frameIndex % 4 == 0,
-               CVPixelBufferGetWidth(buffer) < CVPixelBufferGetWidth(fullBuffer) {
-                let extra = detectCandidates(fullBuffer, w: W, h: H, rectanglesOnly: true)
-                for (q, _) in extra where !cands.contains(where: { meanCornerDistance(q, $0.0) < 4 }) {
-                    cands.append((q, "full"))
-                }
-            }
+            let cands = detectCandidates(buffer, w: W, h: H)
             if let g = gray {
                 // No card followed, and its light not measured lately: measure it on the most
                 // card-like outline Vision found (judged by its edges and shape alone, with printing
@@ -421,28 +429,17 @@ final class CardTracker {
                 // coloured light the card was never found again.)
                 let lightStale = frameIndex - whiteRefFrame > 45
                 let relight = Tuning.colouredLight && cardPicture != nil
-                if Tuning.cardWhiteBalance, grayQuad == nil, lightStale || (relight && frameIndex - whiteRefFrame > 6),
+                if Tuning.cardWhiteBalance, grayQuad == nil, !(lastWhite != nil && freshWhite == nil && newerSeen == nil), lightStale || (relight && frameIndex - whiteRefFrame > 6),
                    let pr = paper {
-                    // With no learned face, require scene and border to agree on the cast,
-                    // then verify both printed indices under that correction.
-                    let scene = Tuning.initialColour && Tuning.colouredLight && lightStale && !relight
-                        ? CardTracker.sceneChroma(pr) : nil
                     var bestShape = 0.0
                     var light: (Double, Double, Double)?
                     for (q, _) in cands.prefix(4) {
                         let gq = q.points.map(toGray)
                         let shape = PlanarTracker.cardScore(g, quad: gq)
-                        guard shape > bestShape, let c = paperColor(pr, gq, anyLight: relight || scene != nil),
+                        guard shape > bestShape, let c = paperColor(pr, gq, anyLight: relight),
                               lastView.map({ CardTracker.hasPrinting($0, quadCI(gq)) }) ?? false else { continue }
                         if !lightStale || !CardTracker.isLightColor(c) {
-                            if let scene = scene {
-                                guard min(c.0, c.1, c.2) > 1, CardTracker.lightCast(c) > 0.25,
-                                      abs(log(c.0 / c.1) - scene.0) + abs(log(c.2 / c.1) - scene.1) < 0.30,
-                                      let pattern = indexPattern(pr.withGain(CardTracker.lightGains(c)), gq),
-                                      pattern.cardLike, !pattern.misScaled else { continue }
-                            } else {
-                                guard relight, (lastView.flatMap { pictureMatch(quadCI(gq), in: $0) } ?? -1) >= 0.7 else { continue }
-                            }
+                            guard relight, (lastView.flatMap { pictureMatch(quadCI(gq), in: $0) } ?? -1) >= 0.7 else { continue }
                         }
                         bestShape = shape
                         light = c
@@ -2400,7 +2397,7 @@ final class CardTracker {
     // MARK: - Detection
 
     /// Card candidates from Vision, most likely first: the document outline and every rectangle.
-    private func detectCandidates(_ buffer: CVPixelBuffer, w: CGFloat, h: CGFloat, rectanglesOnly: Bool = false) -> [(Quad, String)] {
+    private func detectCandidates(_ buffer: CVPixelBuffer, w: CGFloat, h: CGFloat) -> [(Quad, String)] {
         let doc = VNDetectDocumentSegmentationRequest()
         let rect = VNDetectRectanglesRequest()
         rect.minimumAspectRatio = 0.2
@@ -2412,7 +2409,7 @@ final class CardTracker {
         let handler = VNImageRequestHandler(cvPixelBuffer: buffer, orientation: .up, options: [:])
         // Run separately so one detector failing never takes the other down with it.
         try? handler.perform([rect])
-        if useDocumentDetector && !rectanglesOnly {
+        if useDocumentDetector {
             do { try handler.perform([doc]) } catch { documentErrors += 1 }
         }
         var out: [(Quad, String)] = []
@@ -2420,7 +2417,7 @@ final class CardTracker {
         func touchesBorder(_ q: Quad) -> Bool {
             q.points.filter { $0.x < w * 0.01 || $0.x > w * 0.99 || $0.y < h * 0.01 || $0.y > h * 0.99 }.count >= 2
         }
-        if useDocumentDetector, !rectanglesOnly, let d = doc.results?.first, d.confidence > 0.3 {
+        if useDocumentDetector, let d = doc.results?.first, d.confidence > 0.3 {
             let dq = quad(from: d, w: w, h: h)
             if plausible(dq, w: w, h: h) || touchesBorder(dq) { out.append((dq, "doc")) }
         }
@@ -2488,7 +2485,15 @@ final class CardTracker {
         guard p.allSatisfy({ $0.x.isFinite && $0.y.isFinite && abs($0.x) < 1e5 && abs($0.y) < 1e5 }) else { return false }
         let short = min(q.width, q.height), long = max(q.width, q.height)
         // In a close-up the card is never tiny: rules out pips, fingertips and other small boxes.
-        guard short > max(40, (Tuning.distantCards ? 0.08 : 0.13) * min(w, h)), long > 0 else { return false }
+        let side = min(w, h)
+        let distant = Tuning.distantCards && short < 0.13 * side
+        guard short > max(40, (distant ? 0.08 : 0.13) * side), long > 0 else { return false }
+        if distant {
+            // Tiny candidates must be fully visible, near the view centre and card-shaped.
+            guard p.allSatisfy({ $0.x > 0 && $0.y > 0 && $0.x < w && $0.y < h }),
+                  abs(q.center.x - w / 2) < w * 0.26, abs(q.center.y - h / 2) < h * 0.26,
+                  short / long > 0.50, short / long < 0.88 else { return false }
+        }
         // A card's proportions once perspective is undone (63 x 88 mm = 0.716), so tilted cards pass.
         let r = PlanarTracker.trueAspect(p, f: PlanarTracker.focalFraction * Double(min(w, h)), cx: Double(w / 2), cy: Double(h / 2))
         guard r > 0.45, r < 0.97 else { return false }
