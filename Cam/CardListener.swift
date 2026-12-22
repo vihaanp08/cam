@@ -7,6 +7,7 @@ final class CardListener {
     private static let sharedRecognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
     private let repeatRequired: Bool
     private var consensus = CardConsensus()
+    private(set) var repeated = false
     private(set) var closing = false
     private(set) var recordingStarted = false
     var prepare: ((SpokenCard) -> Void)?
@@ -19,6 +20,7 @@ final class CardListener {
         endAudio()
     }
 
+    private var interruption: NSObjectProtocol?
     private var task: SFSpeechRecognitionTask?
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var finished = false
@@ -75,13 +77,17 @@ final class CardListener {
                     if error == nil, let result, result.isFinal,
                        self.consensus.observe(result.bestTranscription.formattedString) != nil,
                        let card = SpokenCard.resolve(result.bestTranscription.formattedString,
-                           alternatives: result.transcriptions.map { $0.formattedString }, repeatRequired: self.repeatRequired) {
+                           alternatives: result.transcriptions.map { $0.formattedString }) {
+                        self.repeated = SpokenCard.parse(result.bestTranscription.formattedString, repeatRequired: true) != nil
                         self.finish("Selected", card)
                     } else if error != nil || result?.isFinal == true {
                         self.finish("No clear card heard. Try again.")
                     }
                 }
             }
+            interruption = NotificationCenter.default.addObserver(
+                forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
+            ) { [weak self] _ in self?.finish("Audio interrupted. Repeat the card.") }
             try microphone.start()
             recordingStarted = true
             ready?()
@@ -109,6 +115,7 @@ final class CardListener {
     private func finish(_ message: String, _ card: SpokenCard? = nil) {
         guard !finished else { return }
         finished = true
+        if let interruption { NotificationCenter.default.removeObserver(interruption) }
         endAudio()
         task?.cancel()
         task = nil

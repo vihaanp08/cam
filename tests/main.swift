@@ -149,3 +149,24 @@ for nativeFirst in [true, false] {
     }
 }
 print("Display, stale frame, held press and duplicate callback checks passed")
+
+for name in SpokenCard.phrases {
+    let card = SpokenCard(name)!
+    precondition(SpokenCard.parse("It was the " + name + ", wasn't it?") == card)
+    precondition(SpokenCard.parse("It wasn't the " + name) == nil)
+    precondition(SpokenCard.resolve(name, alternatives: ["not the " + name]) == nil)
+    var partial = CardConsensus()
+    precondition(partial.observe("no " + name) == nil)
+    precondition(partial.observe(name) == nil)
+    for other in SpokenCard.phrases {
+        var crowd = CrowdConfirmation()
+        precondition(crowd.decide(card, repeated: false, now: 100) == .repeatName)
+        let next = SpokenCard(other)!
+        precondition(crowd.decide(next, repeated: false, now: 109) == (card == next ? .accept : .reject))
+        precondition(crowd.decide(card, repeated: false, now: 110) == .repeatName)
+        precondition(crowd.decide(card, repeated: false, now: 121) == .repeatName)
+        precondition(crowd.decide(nil, repeated: false, now: 122) == .reject)
+        precondition(crowd.decide(next, repeated: true, now: 123) == .accept)
+    }
+}
+print("Conversation, two-hold crowd mode, cancellation and timeout checks passed")

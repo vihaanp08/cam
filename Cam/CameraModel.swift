@@ -55,6 +55,7 @@ final class CameraModel: ObservableObject {
 
     @Published private(set) var needsChoice = false
     private var pendingReset = false
+    private var crowd = CrowdConfirmation()
     private weak var heldListener: CardListener?
     private var prepared: (card: SpokenCard, filename: String?, image: CGImage)?
 
@@ -100,8 +101,20 @@ final class CameraModel: ObservableObject {
             self.voiceMessage = self.settings.repeatCard ? "Listening for the same card twice…" : "Listening…"
             if self.settings.haptics { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
         }
-        session.completion = { [weak self] card, message in
-            self?.completeChoice(card, message)
+        session.completion = { [weak self, weak session] card, message in
+            guard let self, let session, self.listener === session else { return }
+            if self.settings.repeatCard {
+                switch self.crowd.decide(card, repeated: session.repeated, now: CACurrentMediaTime()) {
+                case .repeatName:
+                    self.completeChoice(nil, "Heard once. Hold again and repeat within ten seconds.", waiting: true)
+                    return
+                case .reject:
+                    self.completeChoice(nil, card == nil ? message : "Names differed. Start again.")
+                    return
+                case .accept: break
+                }
+            } else { self.crowd = CrowdConfirmation() }
+            self.completeChoice(card, message)
         }
         session.start()
     }
@@ -109,13 +122,19 @@ final class CameraModel: ObservableObject {
     func selectSwipe(_ direction: String) {
         guard active, !settingsVisible, let phrase = settings.swipeCards[direction],
               let card = SpokenCard(phrase) else { return }
-        listener?.cancel()
-        guard engine.beginChoice() else { return }
+        crowd = CrowdConfirmation()
+        if let listener {
+            listener.completion = nil
+            listener.cancel()
+            self.listener = nil
+            pendingReset = false
+        } else if !engine.beginChoice() { return }
         completeChoice(card, "")
     }
 
     func usePickerChoice() {
         guard !listening, needsChoice else { return }
+        crowd = CrowdConfirmation()
         refreshFace()
         needsChoice = false
         updateMeter()
@@ -123,7 +142,7 @@ final class CameraModel: ObservableObject {
         voiceMessage = "Picker selection ready."
     }
 
-    private func completeChoice(_ card: SpokenCard?, _ message: String) {
+    private func completeChoice(_ card: SpokenCard?, _ message: String, waiting: Bool = false) {
         listener = nil
         voiceMessage = message
         if let card { prepareVoiceFace(card) }
@@ -146,7 +165,7 @@ final class CameraModel: ObservableObject {
         if active && settings.snapEnabled { snap.start() }
         updateMeter()
         if active && settings.haptics && !reset {
-            UINotificationFeedbackGenerator().notificationOccurred(accepted ? .success : .error)
+            UINotificationFeedbackGenerator().notificationOccurred(accepted ? .success : (waiting ? .warning : .error))
         }
     }
 
@@ -154,6 +173,7 @@ final class CameraModel: ObservableObject {
     private var interrupted = false
     func pauseTriggers() {
         interrupted = true
+        crowd = CrowdConfirmation()
         pendingReset = false
         updateMeter()
         if listener?.recordingStarted == true { listener?.cancel() }
@@ -214,6 +234,7 @@ final class CameraModel: ObservableObject {
     }
 
     func applySettings() {
+        if !settings.repeatCard { crowd = CrowdConfirmation() }
         engine.setConfig(settings.renderConfig)
         if settings.autoRearm {
             engine.onAutoRearm = { [weak self] in
@@ -272,6 +293,7 @@ final class CameraModel: ObservableObject {
 
     func stop() {
         active = false
+        crowd = CrowdConfirmation()
         pendingReset = false
         listener?.cancel()
         updateMeter()

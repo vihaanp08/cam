@@ -15,13 +15,14 @@ struct SettingsView: View {
             Form {
                 Section {
                     HStack {
-                        Text(model.armed ? "Armed: showing the fake card" : "Revealed: showing the real card")
+                        Text(model.listening ? "Listening…" : model.needsChoice ? "Waiting for a card choice" : model.armed ? "Armed" : "Revealed")
                         Spacer()
                         Circle().fill(model.armed ? Color.green : Color.orange).frame(width: 10, height: 10)
                     }
                     Button(model.armed ? "Reveal now" : "Re-arm") {
                         if model.armed { model.trigger(source: "settings") } else { model.rearm() }
                     }
+                    .disabled(model.listening || model.needsChoice)
                 }
 
                 Section("Voice selection") {
@@ -32,7 +33,7 @@ struct SettingsView: View {
                         Button("Use current picker selection") { model.usePickerChoice() }
                     }
                     Text(s.repeatCard
-                         ? "Hold one finger, wait for the tap and repeat the name naturally within six seconds. “Queen of hearts? Okay, queen of hearts.” Lift to finish."
+                         ? "Say the name twice in one hold, or use two holds within ten seconds. A warning vibration means one name was heard. Different names cancel both."
                          : "Before lock or after the reveal, hold one finger, wait for the tap and say “You picked the queen of hearts, right?” Lift to finish.")
                         .font(.footnote)
                 }
