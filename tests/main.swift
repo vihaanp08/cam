@@ -170,3 +170,17 @@ for name in SpokenCard.phrases {
     }
 }
 print("Conversation, two-hold crowd mode, cancellation and timeout checks passed")
+
+var moving = PreviewGuard()
+let distant = outline.map { CGPoint(x: $0.x + 300, y: $0.y) }
+for i in 0..<5 {
+    _ = moving.next(armed: true, verified: true, time: Double(i)/30, corners: outline)
+}
+precondition(moving.next(armed: true, verified: true, time: 0.17, corners: distant) == .frozen)
+precondition(moving.next(armed: true, verified: true, time: 0.20, corners: outline) == .live)
+precondition(moving.next(armed: true, verified: true, time: 0.23, corners: distant) == .frozen)
+precondition(moving.next(armed: true, verified: true, time: 0.26, corners: distant) == .live)
+precondition(moving.next(armed: true, verified: true, time: 0.29, corners: [outline[0],outline[2],outline[1],outline[3]]) == .frozen)
+precondition(moving.next(armed: true, verified: true, time: 0.32, corners: Array(repeating: CGPoint.zero, count: 4)) == .frozen)
+precondition(moving.next(armed: false, verified: false, time: 0.35, corners: []) == .revealed)
+print("Tracking jump, crossed corners and recovery checks passed")

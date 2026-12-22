@@ -339,6 +339,7 @@ if args.count > 6 {
         case "protect": Tuning.protectedPreview = v != 0
         case "distant": Tuning.distantCards = v != 0
         case "initialcolour": Tuning.initialColour = v != 0
+        case "guardjumps": Tuning.guardJumps = v != 0
         case "dimanalysis": Tuning.dimAnalysis = v != 0
         case "softfinger": Tuning.softFingerMask = v != 0
         case "repairtilt": Tuning.repairTilt = v != 0
@@ -383,7 +384,7 @@ func dumpCandidates(_ i: Int, _ h: CGFloat) {
 }
 
 func record(_ i: Int, _ out: FramePipeline.Output, _ h: CGFloat, ms: Double) {
-    let action = previewGuard.next(armed: out.status.reason != "revealed", verified: out.verified, time: out.time)
+    let action = previewGuard.next(armed: out.status.reason != "revealed", verified: out.verified, time: out.time, corners: out.quad?.points ?? [])
     if firstLiveFrame < 0, Tuning.protectedPreview ? action == .live : out.drewOverlay {
         firstLiveFrame = i
     }

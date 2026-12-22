@@ -655,7 +655,8 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
             let measured = armed ? result.verified : result.measuredFace
             let stable = recentLock.record(measured ? result.quad?.points : nil, time: t)
             let action = previewGuard.next(armed: isArmed, verified: result.verified, time: t,
-                                           warm: reset != nil, recentLock: stable && (selected || reset != nil))
+                                           warm: reset != nil, recentLock: stable && (selected || reset != nil),
+                                           corners: result.quad?.points ?? [])
             presentation = action.rawValue
             let black = CIImage(color: .black).cropped(to: extent)
             visibleFake = action == .live || (action == .frozen && previewGuard.fadeFrames == 0)

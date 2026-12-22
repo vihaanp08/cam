@@ -4,6 +4,7 @@ import Foundation
 /// same footage. The app always runs with these defaults.
 enum Tuning {
     static var repairTilt = true
+    static var guardJumps = true
     static var guardedTriggers = true
     static var fastOpening = true
     static var softFingerMask = true
@@ -125,15 +126,63 @@ enum Tuning {
     static var keepSeconds = 6.0
 }
 
+/// A one-frame jump to another rectangle should never move a live projection.
+/// Keep the accepted outline as a reference until a second measurement agrees.
+struct OutlineContinuity {
+    private var accepted: [CGPoint] = []
+    private var pending: [CGPoint] = []
+    private var lastTime = -Double.infinity
+
+    private func similar(_ a: [CGPoint], _ b: [CGPoint]) -> Bool {
+        guard a.count == 4 else { return false }
+        func span(_ p: [CGPoint]) -> CGFloat {
+            max(hypot(p[0].x - p[2].x, p[0].y - p[2].y),
+                hypot(p[1].x - p[3].x, p[1].y - p[3].y))
+        }
+        let small = min(span(a), span(b)), large = max(span(a), span(b))
+        guard small > 0, large < 1.75 * small else { return false }
+        return zip(a,b).allSatisfy { hypot($0.x - $1.x, $0.y - $1.y) < 0.48 * large }
+    }
+
+    mutating func accept(_ p: [CGPoint], time: Double) -> Bool {
+        guard p.count == 4, p.allSatisfy({ $0.x.isFinite && $0.y.isFinite }) else {
+            pending = []
+            return false
+        }
+        var sign: CGFloat = 0
+        for i in 0..<4 {
+            let a = p[i], b = p[(i+1)%4], c = p[(i+2)%4]
+            let cross = (b.x-a.x)*(c.y-b.y) - (b.y-a.y)*(c.x-b.x)
+            guard abs(cross) > 1, sign == 0 || sign * cross > 0 else {
+                pending = []
+                return false
+            }
+            sign = cross
+        }
+        defer { lastTime = time }
+        if time > lastTime, time - lastTime < 0.24, !accepted.isEmpty,
+           !similar(accepted, p), !similar(pending, p) {
+            pending = p
+            return false
+        }
+        pending = []
+        accepted = p
+        return true
+    }
+
+    mutating func miss() { pending = [] }
+}
+
 /// Decides what may reach the screen. Only a new, verified overlay refreshes the timer.
 struct PreviewGuard {
     enum Action: String { case live, black, fade, frozen, revealed }
+    private var outline = OutlineContinuity()
     private var consecutive = 0
     private var lastVerified: Double?
     private var previousTime: Double?
     private(set) var fadeFrames = 0
 
-    mutating func next(armed: Bool, verified: Bool, time: Double, warm: Bool = false, recentLock: Bool = false) -> Action {
+    mutating func next(armed: Bool, verified: Bool, time: Double, warm: Bool = false, recentLock: Bool = false, corners: [CGPoint]? = nil) -> Action {
         guard armed else {
             self = PreviewGuard()
             return .revealed
@@ -145,6 +194,9 @@ struct PreviewGuard {
             consecutive = 0
         }
         previousTime = time
+        var verified = verified
+        if !verified { outline.miss() }
+        if verified, Tuning.guardJumps, let corners { verified = outline.accept(corners, time: time) }
         consecutive = verified ? consecutive + 1 : 0
         if verified && (lastVerified.map { time - $0 < 0.25 } == true || consecutive >= 3 || recentLock) {
             if lastVerified == nil { fadeFrames = warm || recentLock ? 0 : 3 }
