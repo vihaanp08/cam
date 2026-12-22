@@ -53,6 +53,8 @@ final class CameraModel: ObservableObject {
     @Published private(set) var voiceMessage = ""
     private var listener: CardListener?
 
+    @Published private(set) var needsChoice = false
+    private var pendingReset = false
     private weak var heldListener: CardListener?
     private var prepared: (card: SpokenCard, filename: String?, image: CGImage)?
 
@@ -90,39 +92,61 @@ final class CameraModel: ObservableObject {
         updateMeter()
         snap.stop()
         voiceMessage = "Preparing microphone…"
-        let session = CardListener(cue: settings.voiceCue)
+        let session = CardListener(repeatRequired: settings.repeatCard)
         session.prepare = { [weak self] card in self?.prepareVoiceFace(card) }
         listener = session
         session.ready = { [weak self] in
             guard let self else { return }
-            self.voiceMessage = "Listening for four seconds…"
+            self.voiceMessage = self.settings.repeatCard ? "Listening for the same card twice…" : "Listening…"
             if self.settings.haptics { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
         }
         session.completion = { [weak self] card, message in
-            guard let self else { return }
-            self.listener = nil
-            self.voiceMessage = message
-            if let card { self.prepareVoiceFace(card) }
-            let accepted = card != nil && self.prepared != nil
-            if let card, let face = self.prepared {
-                self.settings.importedFace = face.filename
-                self.settings.rank = card.rank
-                self.settings.suit = card.suit
-                self.engine.setFace(face.image)
-                self.lastFaceKey = self.faceKey
-                self.voiceMessage = "Selected " + AppSettings.rankNames[card.rank - 1] + AppSettings.suitSymbols[card.suit]
-            }
-            else if card != nil { self.voiceMessage = "Card photo unavailable. Check its assignment." }
-            self.prepared = nil
-            self.engine.endChoice()
-            self.listening = false
-            if self.active && self.settings.snapEnabled { self.snap.start() }
-            self.updateMeter()
-            if self.active && self.settings.haptics {
-                UINotificationFeedbackGenerator().notificationOccurred(accepted ? .success : .error)
-            }
+            self?.completeChoice(card, message)
         }
         session.start()
+    }
+
+    func selectSwipe(_ direction: String) {
+        guard active, !settingsVisible, let phrase = settings.swipeCards[direction],
+              let card = SpokenCard(phrase) else { return }
+        listener?.cancel()
+        guard engine.beginChoice() else { return }
+        completeChoice(card, "")
+    }
+
+    func usePickerChoice() {
+        guard !listening, needsChoice else { return }
+        refreshFace()
+        needsChoice = false
+        engine.endChoice(accepted: true)
+        voiceMessage = "Picker selection ready."
+    }
+
+    private func completeChoice(_ card: SpokenCard?, _ message: String) {
+        listener = nil
+        voiceMessage = message
+        if let card { prepareVoiceFace(card) }
+        let accepted = card != nil && prepared != nil
+        if let card, let face = prepared {
+            settings.importedFace = face.filename
+            settings.rank = card.rank
+            settings.suit = card.suit
+            engine.setFace(face.image)
+            lastFaceKey = faceKey
+            voiceMessage = "Selected " + AppSettings.rankNames[card.rank - 1] + AppSettings.suitSymbols[card.suit]
+        } else if card != nil { voiceMessage = "Card photo unavailable. Check its assignment." }
+        prepared = nil
+        needsChoice = !accepted && active
+        engine.endChoice(accepted: !needsChoice)
+        listening = false
+        let reset = pendingReset && accepted && active && !settingsVisible
+        pendingReset = false
+        if reset { rearm() }
+        if active && settings.snapEnabled { snap.start() }
+        updateMeter()
+        if active && settings.haptics && !reset {
+            UINotificationFeedbackGenerator().notificationOccurred(accepted ? .success : .error)
+        }
     }
 
     private var active = false
@@ -258,7 +282,7 @@ final class CameraModel: ObservableObject {
     }
 
     func rearm() {
-        guard !listening, !engine.isArmed else { return }
+        guard !needsChoice, !listening, !engine.isArmed else { return }
         engine.setArmed(true)
         armed = true
         if settings.haptics {
@@ -271,11 +295,18 @@ final class CameraModel: ObservableObject {
     /// (revealed + double press = re-armed, and it stays armed).
     private var lastButtonChange: CFTimeInterval = -10
     func hardwareButtonPressed() {
-        guard active, !listening, !settingsVisible, settings.buttonsEnabled else { return }
+        guard active, !settingsVisible, settings.buttonsEnabled else { return }
         let now = CACurrentMediaTime()
         // (also drops the same press arriving twice, once from each way of hearing the buttons: those
         // come within a tenth of a second; a quick second press to put the fake back is kept)
         guard now - lastButtonChange > 0.4 else { return }
+        if listening {
+            if listener?.closing == true && !engine.isArmed {
+                pendingReset = true
+                lastButtonChange = now
+            }
+            return
+        }
         lastButtonChange = now
         if engine.isArmed { trigger(source: "button") } else { rearm() }
     }

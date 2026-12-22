@@ -35,6 +35,7 @@ final class FramePipeline {
     struct Output {
         var image: CIImage
         var drewOverlay: Bool
+        var measuredFace = false
         // A prediction or a backfilled frame cannot open the protected preview.
         var verified: Bool {
             drewOverlay && status.tracking == "locked" && status.reason == "ok"
@@ -606,7 +607,9 @@ final class FramePipeline {
         }
         if !armed { st.reason = "revealed" }
         st.overlay = drew
-        return Output(image: out.cropped(to: s.image.extent), drewOverlay: drew, quad: s.quad, status: st,
+        return Output(image: out.cropped(to: s.image.extent), drewOverlay: drew,
+                      measuredFace: s.draw && s.analysis != nil && s.status.tracking == "locked" && s.status.reason == "ok",
+                      quad: s.quad, status: st,
                       frameIndex: s.index, time: s.time)
     }
 

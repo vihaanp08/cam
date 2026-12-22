@@ -26,6 +26,9 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     private var resetPicture: CIImage?
     private var opened = false
     private var choosing = false
+    private var choiceBlocked = false
+    private var choiceReady = false
+    private var recentLock = RecentLock() // video queue only
 
     // Reserve the next opening atomically, including frames already in flight.
     func beginChoice() -> Bool {
@@ -36,8 +39,10 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         return true
     }
 
-    func endChoice() {
+    func endChoice(accepted: Bool) {
         lock.lock()
+        choiceBlocked = !accepted
+        choiceReady = accepted
         choosing = false
         _generation &+= 1
         lock.unlock()
@@ -283,7 +288,7 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         }
         sessionQueue.async {
             if self.session.inputs.isEmpty { self.configure(position: self.position) }
-            self.videoQueue.async { self.pipeline.reset() }
+            self.videoQueue.async { self.recentLock = RecentLock(); self.pipeline.reset() }
             self.beginGate(cover: nil)
             if !self.session.isRunning { self.session.startRunning() }
         }
@@ -312,7 +317,7 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
             let newPos: AVCaptureDevice.Position = self.position == .front ? .back : .front
             self.configure(position: newPos)
             self.videoQueue.async {
-                self.pipeline.reset()
+                self.recentLock = RecentLock(); self.pipeline.reset()
                 self.lock.lock()
                 self._switching = false
                 self.lock.unlock()
@@ -330,7 +335,7 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
                 d.unlockForConfiguration()
             } catch {}
             self.lock.lock(); self._zoom = f; self.lock.unlock()
-            self.videoQueue.async { self.pipeline.reset() }
+            self.videoQueue.async { self.recentLock = RecentLock(); self.pipeline.reset() }
         }
     }
 
@@ -483,7 +488,7 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         lock.unlock()
         if changed {
             applyConnectionSettings()
-            videoQueue.async { self.pipeline.reset() }
+            videoQueue.async { self.recentLock = RecentLock(); self.pipeline.reset() }
         }
     }
 
@@ -577,6 +582,7 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         guard !_switching else { lock.unlock(); return }
         let generation = _generation
         let reset = resetPicture
+        let selected = choiceReady
         let cfg = _config
         let armed = _armed
         let mirrored = cfg.mirror && _position == .front
@@ -617,7 +623,12 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
                 previewGuard = PreviewGuard()
                 protectedFrame = nil
             }
-            let action = previewGuard.next(armed: isArmed, verified: result.verified, time: t, warm: reset != nil)
+            // Camera analysis continues under the voice gate and during the reveal.
+            // Reuse evidence only. The new image must itself have a verified overlay.
+            let measured = armed ? result.verified : result.measuredFace
+            let stable = recentLock.record(measured ? result.quad?.points : nil, time: t)
+            let action = previewGuard.next(armed: isArmed, verified: result.verified, time: t,
+                                           warm: reset != nil, recentLock: stable && (selected || reset != nil))
             presentation = action.rawValue
             let black = CIImage(color: .black).cropped(to: extent)
             visibleFake = action == .live || (action == .frozen && previewGuard.fadeFrames == 0)
@@ -685,8 +696,9 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         }
 
         lock.lock()
-        guard generation == _generation, !_switching, !(choosing && _armed) else { lock.unlock(); return }
+        guard generation == _generation, !_switching, !((choosing || choiceBlocked) && _armed) else { lock.unlock(); return }
         if presentation == "fade" || visibleFake {
+            choiceReady = false
             opened = true
             resetPicture = nil
         }

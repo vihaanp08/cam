@@ -25,10 +25,30 @@ struct SettingsView: View {
                 }
 
                 Section("Voice selection") {
-                    Toggle("Require “show” before the card", isOn: $s.voiceCue).disabled(model.listening)
+                    Toggle("Crowd mode · hear the card twice", isOn: $s.repeatCard).disabled(model.listening)
                     Button(model.listening ? "Cancel" : "Name a card") { model.toggleVoice() }
                     if !model.voiceMessage.isEmpty { Text(model.voiceMessage) }
-                    Text("Before lock or after a reveal, hold one finger on the preview. Wait for the tap, say “" + (s.voiceCue ? "show " : "") + "queen of hearts”, then lift. A two-finger tap listens for up to four seconds. On-device US English.")
+                    if model.needsChoice && !model.listening {
+                        Button("Use current picker selection") { model.usePickerChoice() }
+                    }
+                    Text(s.repeatCard
+                         ? "Hold one finger, wait for the tap and repeat the name naturally within six seconds. “Queen of hearts? Okay, queen of hearts.” Lift to finish."
+                         : "Before lock or after the reveal, hold one finger, wait for the tap and say “You picked the queen of hearts, right?” Lift to finish.")
+                        .font(.footnote)
+                }
+
+                Section("Silent backup") {
+                    ForEach(["Up", "Right", "Down", "Left"], id: \.self) { direction in
+                        Picker(direction, selection: Binding(
+                            get: { s.swipeCards[direction] ?? "" },
+                            set: { s.swipeCards[direction] = $0 })) {
+                            Text("Off").tag("")
+                            ForEach(SpokenCard.phrases, id: \.self) { phrase in
+                                Text(phrase.capitalized).tag(phrase)
+                            }
+                        }
+                    }
+                    Text("Swipe with two fingers before lock or after a reveal. A swipe can replace a failed voice choice. Press volume after a reveal to reset.")
                         .font(.footnote)
                 }
 

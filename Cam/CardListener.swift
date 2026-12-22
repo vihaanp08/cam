@@ -5,11 +5,12 @@ import Speech
 final class CardListener {
     private let microphone = AVAudioEngine()
     private static let sharedRecognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
-    private let cue: Bool
-    private var closing = false
+    private let repeatRequired: Bool
+    private var consensus = CardConsensus()
+    private(set) var closing = false
     var prepare: ((SpokenCard) -> Void)?
 
-    init(cue: Bool) { self.cue = cue }
+    init(repeatRequired: Bool) { self.repeatRequired = repeatRequired }
 
     func release() {
         guard !finished, !closing else { return }
@@ -54,7 +55,7 @@ final class CardListener {
             guard format.sampleRate > 0, format.channelCount > 0 else { finish("No microphone available."); return }
             let audio = SFSpeechAudioBufferRecognitionRequest()
             audio.requiresOnDeviceRecognition = true
-            audio.contextualStrings = cue ? SpokenCard.phrases.map { "show " + $0 } : SpokenCard.phrases
+            audio.contextualStrings = SpokenCard.phrases
             audio.shouldReportPartialResults = true
             request = audio
             input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
@@ -65,14 +66,15 @@ final class CardListener {
                     guard let self, !self.finished else { return }
                     // Prepare artwork speculatively. Only a settled final result may change the card.
                     if error == nil, let result, !result.isFinal {
-                        if let card = SpokenCard.parse(result.bestTranscription.formattedString, cue: self.cue) {
+                        if let card = self.consensus.observe(result.bestTranscription.formattedString) {
                             self.prepare?(card)
                         }
                         return
                     }
                     if error == nil, let result, result.isFinal,
+                       self.consensus.observe(result.bestTranscription.formattedString) != nil,
                        let card = SpokenCard.resolve(result.bestTranscription.formattedString,
-                           alternatives: result.transcriptions.map { $0.formattedString }, cue: self.cue) {
+                           alternatives: result.transcriptions.map { $0.formattedString }, repeatRequired: self.repeatRequired) {
                         self.finish("Selected", card)
                     } else if error != nil || result?.isFinal == true {
                         self.finish("No clear card heard. Try again.")
@@ -81,8 +83,8 @@ final class CardListener {
             }
             try microphone.start()
             ready?()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.endAudio() }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 7) { [weak self] in self?.finish("Timed out. Try again.") }
+            DispatchQueue.main.asyncAfter(deadline: .now() + (repeatRequired ? 6 : 4)) { [weak self] in self?.endAudio() }
+
         } catch { finish("Microphone unavailable. Try again.") }
     }
 
@@ -92,6 +94,11 @@ final class CardListener {
         microphone.stop()
         microphone.inputNode.removeTap(onBus: 0)
         request.endAudio()
+        if !finished {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                self?.finish("No final result. Retry or use a swipe.")
+            }
+        }
         self.request = nil
     }
 

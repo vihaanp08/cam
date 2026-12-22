@@ -12,8 +12,11 @@ final class AppSettings: ObservableObject {
     @Published var suit: Int { didSet { d.set(suit, forKey: "suit") } }            // 0 spades, 1 hearts, 2 clubs, 3 diamonds
     @Published var importedFace: String? { didSet { d.set(importedFace, forKey: "importedFace") } } // file name in Documents/faces
 
-    @Published var voiceCue = UserDefaults.standard.bool(forKey: "voiceCue") {
-        didSet { d.set(voiceCue, forKey: "voiceCue") }
+    @Published var repeatCard = UserDefaults.standard.bool(forKey: "repeatCard") {
+        didSet { d.set(repeatCard, forKey: "repeatCard") }
+    }
+    @Published var swipeCards = UserDefaults.standard.dictionary(forKey: "swipeCards") as? [String:String] ?? [:] {
+        didSet { d.set(swipeCards, forKey: "swipeCards") }
     }
     @Published var voiceFaces = UserDefaults.standard.dictionary(forKey: "voiceFaces") as? [String:String] ?? [:] {
         didSet { d.set(voiceFaces, forKey: "voiceFaces") }

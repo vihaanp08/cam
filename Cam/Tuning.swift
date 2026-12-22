@@ -133,7 +133,7 @@ struct PreviewGuard {
     private var previousTime: Double?
     private(set) var fadeFrames = 0
 
-    mutating func next(armed: Bool, verified: Bool, time: Double, warm: Bool = false) -> Action {
+    mutating func next(armed: Bool, verified: Bool, time: Double, warm: Bool = false, recentLock: Bool = false) -> Action {
         guard armed else {
             self = PreviewGuard()
             return .revealed
@@ -146,12 +146,30 @@ struct PreviewGuard {
         }
         previousTime = time
         consecutive = verified ? consecutive + 1 : 0
-        if verified && (lastVerified.map { time - $0 < 0.25 } == true || consecutive >= 3) {
-            if lastVerified == nil { fadeFrames = warm ? 0 : 3 }
+        if verified && (lastVerified.map { time - $0 < 0.25 } == true || consecutive >= 3 || recentLock) {
+            if lastVerified == nil { fadeFrames = warm || recentLock ? 0 : 3 }
             lastVerified = time
             fadeFrames = max(0, fadeFrames - 1)
             return fadeFrames > 0 ? .fade : .live
         }
         return lastVerified == nil ? .black : .frozen
+    }
+}
+
+/// Counts only recent, consecutive observations of the same outline. Never stores pixels.
+struct RecentLock {
+    private var previous: [CGPoint] = []
+    private var lastTime = -Double.infinity
+    private var count = 0
+
+    mutating func record(_ points: [CGPoint]?, time: Double) -> Bool {
+        guard let p = points, p.count == 4 else { self = RecentLock(); return false }
+        let width = hypot(p[0].x - p[1].x, p[0].y - p[1].y)
+        let follows = previous.count == 4 && time > lastTime && time - lastTime <= 0.16 &&
+            zip(previous, p).allSatisfy { hypot($0.x - $1.x, $0.y - $1.y) < width * 0.08 }
+        count = follows ? min(count + 1, 3) : 1
+        previous = p
+        lastTime = time
+        return count >= 3
     }
 }

@@ -20,6 +20,7 @@ final class PreviewView: UIView, MTKViewDelegate {
     var onTap: ((CGPoint) -> Void)?
     var onOpenSettings: (() -> Void)?
     var onHold: ((UIGestureRecognizer.State) -> Void)?
+    var onSwipe: ((String) -> Void)?
     var onVoice: (() -> Void)?
     var onRearm: (() -> Void)?
     var onHardwareButton: (() -> Void)?
@@ -74,6 +75,15 @@ final class PreviewView: UIView, MTKViewDelegate {
         hold.numberOfTouchesRequired = 1
         addGestureRecognizer(hold)
 
+        for direction: UISwipeGestureRecognizer.Direction in [.up, .right, .down, .left] {
+            let swipe = UISwipeGestureRecognizer(target: self, action: #selector(handleSwipe(_:)))
+            swipe.numberOfTouchesRequired = 2
+            swipe.direction = direction
+            addGestureRecognizer(swipe)
+            voice.require(toFail: swipe)
+            rearm.require(toFail: swipe)
+        }
+
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
         tap.require(toFail: hold)
         tap.require(toFail: rearm)
@@ -108,6 +118,15 @@ final class PreviewView: UIView, MTKViewDelegate {
     }
 
     @objc private func handleHold(_ g: UILongPressGestureRecognizer) { onHold?(g.state) }
+    @objc private func handleSwipe(_ g: UISwipeGestureRecognizer) {
+        switch g.direction {
+        case .up: onSwipe?("Up")
+        case .right: onSwipe?("Right")
+        case .down: onSwipe?("Down")
+        case .left: onSwipe?("Left")
+        default: break
+        }
+    }
     @objc private func handleVoice() { onVoice?() }
     @objc private func handleRearm() { onRearm?() }
 
@@ -155,6 +174,7 @@ struct PreviewRepresentable: UIViewRepresentable {
         v.onTap = { [weak v] p in model.handleTap(at: p, in: v?.bounds.size ?? .zero) }
         v.onOpenSettings = { model.showSettings = true }
         v.onHold = { model.holdVoice($0) }
+        v.onSwipe = { model.selectSwipe($0) }
         v.onVoice = { model.toggleVoice() }
         v.onRearm = { model.rearm() }
         v.onHardwareButton = { model.hardwareButtonPressed() }

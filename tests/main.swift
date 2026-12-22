@@ -73,10 +73,14 @@ print("Warm reset checks passed")
 var resources = Set<String>()
 for phrase in SpokenCard.phrases {
     let card = SpokenCard(phrase)!
-    precondition(SpokenCard.parse("Show " + phrase, cue: true) == card)
-    precondition(SpokenCard.parse(phrase, cue: true) == nil)
-    precondition(SpokenCard.parse("Show " + phrase + " please", cue: true) == nil)
-    precondition(SpokenCard.resolve("show " + phrase, alternatives: [phrase], cue: true) == card)
+    precondition(SpokenCard.parse("So you picked the " + phrase + ", right?") == card)
+    precondition(SpokenCard.parse(phrase, repeatRequired: true) == nil)
+    precondition(SpokenCard.parse(phrase + "? OK, the " + phrase, repeatRequired: true) == card)
+    precondition(SpokenCard.parse("Not the " + phrase) == nil)
+    for other in SpokenCard.phrases where phrase != other {
+        precondition(SpokenCard.parse(phrase + " " + other) == nil)
+        precondition(SpokenCard.resolve(phrase, alternatives: ["you said " + other]) == nil)
+    }
     let key = SpokenCard.resource(rank: card.rank, suit: card.suit)
     resources.insert(key)
     if !["5_of_spades","7_of_clubs","9_of_hearts"].contains(key) {
@@ -84,7 +88,26 @@ for phrase in SpokenCard.phrases {
     }
 }
 precondition(resources.count == 52)
-precondition(SpokenCard.resolve("show 7 of hearts", alternatives: ["seven of clubs"], cue: true) == nil)
-precondition(SpokenCard.resolve("show 7 of hearts", alternatives: ["show ten of hearts"], cue: true) == nil)
-precondition(SpokenCard.resolve("show 7 of hearts queen of spades", alternatives: [], cue: true) == nil)
-print("Cue, ambiguity and artwork checks passed")
+for utterance in ["seven of hearts or clubs", "seven no eight of clubs", "I didn't say ten of clubs", "ace of uh diamonds", "king of hearts no"] {
+    precondition(SpokenCard.parse(utterance) == nil)
+}
+var session = CardConsensus()
+precondition(session.observe("so seven of") == nil)
+precondition(session.observe("so seven of hearts") != nil)
+precondition(session.observe("so seven of diamonds") == nil)
+precondition(session.observe("seven of hearts") == nil)
+print("Natural speech, conflicting speakers, repeat and artwork checks passed")
+
+let outline = [CGPoint(x:0,y:0), CGPoint(x:100,y:0), CGPoint(x:100,y:140), CGPoint(x:0,y:140)]
+var evidence = RecentLock()
+precondition(!evidence.record(outline, time: 0))
+precondition(!evidence.record(outline, time: 0.04))
+precondition(evidence.record(outline, time: 0.08))
+var fast = PreviewGuard()
+precondition(fast.next(armed: true, verified: false, time: 0.08, recentLock: true) == .black)
+precondition(fast.next(armed: true, verified: true, time: 0.12, recentLock: true) == .live)
+precondition(!evidence.record(outline, time: 0.5))
+precondition(!evidence.record(outline, time: 0.54))
+precondition(!evidence.record(outline.map { CGPoint(x: $0.x + 30, y: $0.y) }, time: 0.58))
+precondition(!evidence.record(nil, time: 0.62))
+print("Recent lock and verified first-frame checks passed")
