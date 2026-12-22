@@ -14,11 +14,15 @@ struct SnapClassifier {
     private var sorted = [Float](repeating: 0, count: 96)
 
     // A candidate waiting to be confirmed: a snap dies away within a few tens of milliseconds,
-    // voices, music, knocks and rustling don't. The loudest block of the first 10 ms is the snap;
+    // voices, music, knocks and rustling don't. The loudest block of the onset is the snap;
     // what comes after that is its tail.
+    // A long noise can end on a sharp partial buffer. Remember its earlier
+    // energy even after the original candidate has already been rejected.
+    private var sustainedUntil = -Double.infinity
+    private var loudDuration = 0.0
     private var pendingRMS: Float = 0
     private var pendingAge: Double = -1        // seconds since the candidate, -1 = none
-    private var pendingTail: Float = 0         // loudest block after the first 10 ms
+    private var pendingTail: Float = 0         // loudest block after the onset
 
     /// Median of the recent block levels (the background).
     private mutating func background() -> Float {
@@ -75,11 +79,19 @@ struct SnapClassifier {
 
         level = min(1, peak / max(absMin * 2, 1e-4))
 
+        let onsetAllowed = now >= sustainedUntil
+        if rms > max(0.012, 5 * bg) {
+            loudDuration += blockSeconds
+            if loudDuration >= 0.010 { sustainedUntil = now + 0.025 }
+        } else {
+            loudDuration = 0
+        }
+
         // Confirm or reject a waiting candidate (30 ms after it: the reveal follows the snap that
         // much later, where it waited 60 ms before).
         if pendingAge >= 0 {
             pendingAge += blockSeconds
-            if pendingAge <= 0.010 {
+            if pendingAge <= (Tuning.guardedTriggers ? 0.006 : 0.010) {
                 pendingRMS = max(pendingRMS, rms)
             } else {
                 pendingTail = max(pendingTail, rms)
@@ -99,7 +111,7 @@ struct SnapClassifier {
         let bright = fullRMS > 0 && rms / fullRMS > 0.45
         // A single discontinuity can have a high crest without sustained acoustic energy.
         let realBurst = !Tuning.guardedTriggers || (historyCount >= 8 && energy > 3 * peak * peak)
-        if realBurst, sharp, bright, now - lastTrigger > 0.8 {
+        if realBurst, sharp, bright, onsetAllowed || !Tuning.guardedTriggers, now - lastTrigger > 0.8 {
             pendingRMS = rms
             pendingAge = 0
             pendingTail = 0

@@ -181,6 +181,39 @@ precondition(moving.next(armed: true, verified: true, time: 0.20, corners: outli
 precondition(moving.next(armed: true, verified: true, time: 0.23, corners: distant) == .frozen)
 precondition(moving.next(armed: true, verified: true, time: 0.26, corners: distant) == .live)
 precondition(moving.next(armed: true, verified: true, time: 0.29, corners: [outline[0],outline[2],outline[1],outline[3]]) == .frozen)
-precondition(moving.next(armed: true, verified: true, time: 0.32, corners: Array(repeating: CGPoint.zero, count: 4)) == .frozen)
+precondition(moving.next(armed: true, verified: true, time: 0.32, corners: Array(repeating: CGPoint(x: 0, y: 0), count: 4)) == .frozen)
 precondition(moving.next(armed: false, verified: false, time: 0.35, corners: []) == .revealed)
 print("Tracking jump, crossed corners and recovery checks passed")
+
+// Vary block alignment, input rate and room noise deterministically.
+func transientTrials(decaying: Bool) -> Int {
+    var hits = 0
+    for trial in 1...96 {
+        var seed = UInt64(trial)
+        let rate = trial % 2 == 0 ? 48000 : 44100
+        let chunk = rate / 200
+        let start = chunk * 70 + trial * 73 % chunk
+        let noiseFloor = Float(trial % 4) * 0.002
+        var detector = SnapClassifier()
+        for block in 0..<115 {
+            var samples = [Float](repeating: 0, count: chunk)
+            for i in 0..<chunk {
+                seed = seed &* 6364136223846793005 &+ 1442695040888963407
+                let noise = Float(seed >> 40) / 8388608 - 1
+                let t = Float(block * chunk + i - start) / Float(rate)
+                samples[i] = noiseFloor * noise
+                if t >= 0 && t < 0.06 {
+                    samples[i] += (decaying ? 0.85 * exp(-950 * t) : 0.48) * noise
+                }
+            }
+            if detector.process(samples, count: chunk, step: 1, seconds: Double(chunk)/Double(rate),
+                                alpha: 0.753, sensitivity: 0.55, now: 100 + Double(block)/200) {
+                hits += 1
+            }
+        }
+    }
+    return hits
+}
+precondition(transientTrials(decaying: true) == 96)
+precondition(transientTrials(decaying: false) == 0)
+print("Snap and sustained noise checks passed at 44.1 and 48 kHz")
