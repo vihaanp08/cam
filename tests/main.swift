@@ -69,3 +69,22 @@ for i in 30...32 {
 }
 precondition(warm.next(armed: true, verified: false, time: 1.1) == .frozen)
 print("Warm reset checks passed")
+
+var resources = Set<String>()
+for phrase in SpokenCard.phrases {
+    let card = SpokenCard(phrase)!
+    precondition(SpokenCard.parse("Show " + phrase, cue: true) == card)
+    precondition(SpokenCard.parse(phrase, cue: true) == nil)
+    precondition(SpokenCard.parse("Show " + phrase + " please", cue: true) == nil)
+    precondition(SpokenCard.resolve("show " + phrase, alternatives: [phrase], cue: true) == card)
+    let key = SpokenCard.resource(rank: card.rank, suit: card.suit)
+    resources.insert(key)
+    if !["5_of_spades","7_of_clubs","9_of_hearts"].contains(key) {
+        precondition(FileManager.default.fileExists(atPath: "Cam/Deck/" + key + ".png"))
+    }
+}
+precondition(resources.count == 52)
+precondition(SpokenCard.resolve("show 7 of hearts", alternatives: ["seven of clubs"], cue: true) == nil)
+precondition(SpokenCard.resolve("show 7 of hearts", alternatives: ["show ten of hearts"], cue: true) == nil)
+precondition(SpokenCard.resolve("show 7 of hearts queen of spades", alternatives: [], cue: true) == nil)
+print("Cue, ambiguity and artwork checks passed")

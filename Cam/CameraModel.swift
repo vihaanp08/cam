@@ -53,6 +53,32 @@ final class CameraModel: ObservableObject {
     @Published private(set) var voiceMessage = ""
     private var listener: CardListener?
 
+    private weak var heldListener: CardListener?
+    private var prepared: (card: SpokenCard, filename: String?, image: CGImage)?
+
+    func holdVoice(_ state: UIGestureRecognizer.State) {
+        switch state {
+        case .began:
+            guard !listening, !settingsVisible else { return }
+            toggleVoice()
+            heldListener = listener
+        case .ended: heldListener?.release()
+        case .cancelled, .failed: heldListener?.cancel()
+        default: break
+        }
+    }
+
+    private func prepareVoiceFace(_ card: SpokenCard) {
+        let key = SpokenCard.resource(rank: card.rank, suit: card.suit)
+        let file = settings.voiceFaces[key]
+        guard prepared?.card != card || prepared?.filename != file else { return }
+        prepared = nil
+        let image: CGImage?
+        if let file { image = CardImporter.loadFace(named: file) }
+        else { image = CardFaceRenderer.deckFace(rank: card.rank, suit: card.suit) }
+        if let image { prepared = (card, file, image) }
+    }
+
     func toggleVoice() {
         if let listener { listener.cancel(); return }
         guard active, engine.beginChoice() else {
@@ -64,7 +90,8 @@ final class CameraModel: ObservableObject {
         updateMeter()
         snap.stop()
         voiceMessage = "Preparing microphone…"
-        let session = CardListener()
+        let session = CardListener(cue: settings.voiceCue)
+        session.prepare = { [weak self] card in self?.prepareVoiceFace(card) }
         listener = session
         session.ready = { [weak self] in
             guard let self else { return }
@@ -75,19 +102,24 @@ final class CameraModel: ObservableObject {
             guard let self else { return }
             self.listener = nil
             self.voiceMessage = message
-            if let card {
-                self.settings.importedFace = nil
+            if let card { self.prepareVoiceFace(card) }
+            let accepted = card != nil && self.prepared != nil
+            if let card, let face = self.prepared {
+                self.settings.importedFace = face.filename
                 self.settings.rank = card.rank
                 self.settings.suit = card.suit
-                self.refreshFace()
+                self.engine.setFace(face.image)
+                self.lastFaceKey = self.faceKey
                 self.voiceMessage = "Selected " + AppSettings.rankNames[card.rank - 1] + AppSettings.suitSymbols[card.suit]
             }
+            else if card != nil { self.voiceMessage = "Card photo unavailable. Check its assignment." }
+            self.prepared = nil
             self.engine.endChoice()
             self.listening = false
             if self.active && self.settings.snapEnabled { self.snap.start() }
             self.updateMeter()
             if self.active && self.settings.haptics {
-                UINotificationFeedbackGenerator().notificationOccurred(card == nil ? .error : .success)
+                UINotificationFeedbackGenerator().notificationOccurred(accepted ? .success : .error)
             }
         }
         session.start()
@@ -167,8 +199,9 @@ final class CameraModel: ObservableObject {
     }
 
     private var lastFaceKey = ""
+    private var faceKey: String { "\(settings.rank)-\(settings.suit)-\(settings.importedFace ?? "")" }
     func refreshFace() {
-        let key = "\(settings.rank)-\(settings.suit)-\(settings.importedFace ?? "")"
+        let key = faceKey
         guard key != lastFaceKey else { return }
         lastFaceKey = key
         if let name = settings.importedFace, let cg = CardImporter.loadFace(named: name) {
@@ -176,11 +209,7 @@ final class CameraModel: ObservableObject {
         } else if settings.importedFace != nil {
             settings.importedFace = nil
             refreshFace()
-        } else if let real = RealFaces.face(rank: settings.rank, suit: settings.suit),
-                  let cg = CardFaceRenderer.render(face: real) {
-            // traced from your own deck: exactly the real card's pips and indices
-            engine.setFace(cg)
-        } else if let cg = CardFaceRenderer.render(rank: settings.rank, suit: settings.suit) {
+        } else if let cg = CardFaceRenderer.deckFace(rank: settings.rank, suit: settings.suit) {
             engine.setFace(cg)
         }
     }

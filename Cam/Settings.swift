@@ -12,6 +12,13 @@ final class AppSettings: ObservableObject {
     @Published var suit: Int { didSet { d.set(suit, forKey: "suit") } }            // 0 spades, 1 hearts, 2 clubs, 3 diamonds
     @Published var importedFace: String? { didSet { d.set(importedFace, forKey: "importedFace") } } // file name in Documents/faces
 
+    @Published var voiceCue = UserDefaults.standard.bool(forKey: "voiceCue") {
+        didSet { d.set(voiceCue, forKey: "voiceCue") }
+    }
+    @Published var voiceFaces = UserDefaults.standard.dictionary(forKey: "voiceFaces") as? [String:String] ?? [:] {
+        didSet { d.set(voiceFaces, forKey: "voiceFaces") }
+    }
+
     // Triggers
     @Published var snapEnabled: Bool { didSet { d.set(snapEnabled, forKey: "snapEnabled") } }
     @Published var snapSensitivity: Double { didSet { d.set(snapSensitivity, forKey: "snapSensitivity") } } // 0...1

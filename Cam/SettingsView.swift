@@ -25,9 +25,10 @@ struct SettingsView: View {
                 }
 
                 Section("Voice selection") {
+                    Toggle("Require “show” before the card", isOn: $s.voiceCue).disabled(model.listening)
                     Button(model.listening ? "Cancel" : "Name a card") { model.toggleVoice() }
                     if !model.voiceMessage.isEmpty { Text(model.voiceMessage) }
-                    Text("Before the first lock or after a reveal, tap once with two fingers. After the light tap, say “queen of hearts”. On-device US English only. After a reveal, press volume to reset.")
+                    Text("Before lock or after a reveal, hold one finger on the preview. Wait for the tap, say “" + (s.voiceCue ? "show " : "") + "queen of hearts”, then lift. A two-finger tap listens for up to four seconds. On-device US English.")
                         .font(.footnote)
                 }
 
@@ -35,7 +36,7 @@ struct SettingsView: View {
                     Picker("Card", selection: Binding(
                         get: { s.importedFace ?? "" },
                         set: { s.importedFace = $0.isEmpty ? nil : $0 })) {
-                        Text("Drawn card").tag("")
+                        Text("Standard deck").tag("")
                         ForEach(faces, id: \.self) { f in Text(label(for: f)).tag(f) }
                     }
                     if s.importedFace == nil {
@@ -47,7 +48,7 @@ struct SettingsView: View {
                         }
                         .pickerStyle(.segmented)
                         if s.rank >= 11 {
-                            Text("Court cards are drawn generically. For your deck's exact art, import a photo below.")
+                            Text("For your deck’s exact art, import a photo and assign its voice name below.")
                                 .font(.footnote).foregroundStyle(.secondary)
                         }
                     }
@@ -70,7 +71,9 @@ struct SettingsView: View {
                         Text(msg).font(.footnote).foregroundStyle(.secondary)
                     }
                     if let f = s.importedFace {
+                        VoicePhotoPicker(settings: s, file: f)
                         Button("Delete this imported card", role: .destructive) {
+                            s.voiceFaces = s.voiceFaces.filter { $0.value != f }
                             CardImporter.deleteFace(named: f)
                             s.importedFace = nil
                             faces = CardImporter.listFaces()
@@ -193,7 +196,7 @@ struct SettingsView: View {
 
     private func previewFace() -> CGImage? {
         if let f = s.importedFace { return CardImporter.loadFace(named: f) }
-        return CardFaceRenderer.render(rank: s.rank, suit: s.suit)
+        return CardFaceRenderer.deckFace(rank: s.rank, suit: s.suit)
     }
 }
 
@@ -225,5 +228,27 @@ private struct SnapMeter: View {
         }
         .frame(height: 6)
         .accessibilityHidden(true)
+    }
+}
+
+private struct VoicePhotoPicker: View {
+    @ObservedObject var settings: AppSettings
+    let file: String
+
+    var body: some View {
+        Picker("Voice name", selection: Binding(
+            get: { settings.voiceFaces.first { $0.value == file }?.key ?? "" },
+            set: { key in
+                var mapping = settings.voiceFaces.filter { $0.value != file }
+                if !key.isEmpty { mapping[key] = file }
+                settings.voiceFaces = mapping
+            })) {
+            Text("Unassigned").tag("")
+            ForEach(SpokenCard.phrases, id: \.self) { phrase in
+                if let card = SpokenCard(phrase) {
+                    Text(phrase.capitalized).tag(SpokenCard.resource(rank: card.rank, suit: card.suit))
+                }
+            }
+        }
     }
 }

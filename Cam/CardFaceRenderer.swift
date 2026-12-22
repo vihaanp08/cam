@@ -9,6 +9,13 @@ enum CardFaceRenderer {
     static let black = UIColor(white: 0.14, alpha: 1)
     static let red = UIColor(red: 0.80, green: 0.07, blue: 0.13, alpha: 1)
 
+    static func deckFace(rank: Int, suit: Int) -> CGImage? {
+        if let traced = RealFaces.face(rank: rank, suit: suit) { return render(face: traced) }
+        let name = SpokenCard.resource(rank: rank, suit: suit)
+        if let face = UIImage(named: name)?.cgImage { return face }
+        return render(rank: rank, suit: suit)
+    }
+
     static func render(rank: Int, suit: Int) -> CGImage? {
         let fmt = UIGraphicsImageRendererFormat()
         fmt.scale = 1

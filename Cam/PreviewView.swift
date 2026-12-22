@@ -19,6 +19,7 @@ final class PreviewView: UIView, MTKViewDelegate {
 
     var onTap: ((CGPoint) -> Void)?
     var onOpenSettings: (() -> Void)?
+    var onHold: ((UIGestureRecognizer.State) -> Void)?
     var onVoice: (() -> Void)?
     var onRearm: (() -> Void)?
     var onHardwareButton: (() -> Void)?
@@ -68,7 +69,13 @@ final class PreviewView: UIView, MTKViewDelegate {
         voice.require(toFail: settings)
         addGestureRecognizer(voice)
 
+        let hold = UILongPressGestureRecognizer(target: self, action: #selector(handleHold(_:)))
+        hold.minimumPressDuration = 0.32
+        hold.numberOfTouchesRequired = 1
+        addGestureRecognizer(hold)
+
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
+        tap.require(toFail: hold)
         tap.require(toFail: rearm)
         addGestureRecognizer(tap)
 
@@ -100,6 +107,7 @@ final class PreviewView: UIView, MTKViewDelegate {
         if g.state == .began { onOpenSettings?() }
     }
 
+    @objc private func handleHold(_ g: UILongPressGestureRecognizer) { onHold?(g.state) }
     @objc private func handleVoice() { onVoice?() }
     @objc private func handleRearm() { onRearm?() }
 
@@ -146,6 +154,7 @@ struct PreviewRepresentable: UIViewRepresentable {
         let v = PreviewView(engine: model.engine)
         v.onTap = { [weak v] p in model.handleTap(at: p, in: v?.bounds.size ?? .zero) }
         v.onOpenSettings = { model.showSettings = true }
+        v.onHold = { model.holdVoice($0) }
         v.onVoice = { model.toggleVoice() }
         v.onRearm = { model.rearm() }
         v.onHardwareButton = { model.hardwareButtonPressed() }

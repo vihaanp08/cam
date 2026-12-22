@@ -17,3 +17,25 @@ struct SpokenCard: Equatable {
         else { return nil }
     }
 }
+
+extension SpokenCard {
+    static func resource(rank: Int, suit: Int) -> String {
+        let value = (2...10).contains(rank) ? String(rank) : ranks[rank - 1]
+        return value + "_of_" + suits[suit]
+    }
+
+    static func parse(_ text: String, cue: Bool) -> SpokenCard? {
+        if !cue { return SpokenCard(text) }
+        let words = text.lowercased().split { !$0.isLetter && !$0.isNumber }
+        guard words.count == 4, words.first == "show" else { return nil }
+        return SpokenCard(words.dropFirst().joined(separator: " "))
+    }
+
+    static func resolve(_ best: String, alternatives: [String], cue: Bool) -> SpokenCard? {
+        guard let card = parse(best, cue: cue) else { return nil }
+        for text in alternatives {
+            if let other = parse(text, cue: true) ?? parse(text, cue: false), other != card { return nil }
+        }
+        return card
+    }
+}
