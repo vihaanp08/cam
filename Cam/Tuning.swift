@@ -173,3 +173,56 @@ struct RecentLock {
         return count >= 3
     }
 }
+
+/// Protected by CameraEngine's lock. A processed image is not proof the audience has seen it.
+struct RevealGate {
+    private var latestSequence = -1
+    private var lastLive = -Double.infinity
+    private var lastVisible = -Double.infinity
+    private var muteUntil = -Double.infinity
+    private var nextChange = -Double.infinity
+
+    mutating func clearPicture() {
+        lastLive = -.infinity
+        lastVisible = -.infinity
+    }
+
+    mutating func presented(sequence: Int, live: Bool, visible: Bool, captured: Double, now: Double) {
+        guard sequence > latestSequence else { return }
+        latestSequence = sequence
+        guard visible, captured <= now else { clearPicture(); return }
+        lastVisible = now
+        if live { lastLive = captured }
+    }
+
+    mutating func muteAudio(now: Double) { muteUntil = max(muteUntil, now + 0.28) }
+
+    func permits(audio: Bool, now: Double) -> Bool {
+        guard now >= nextChange, now - lastVisible < 0.4 else { return false }
+        return !audio || (now >= muteUntil && now - lastLive < 0.35)
+    }
+
+    func canReset(now: Double) -> Bool { now >= nextChange }
+
+    mutating func changed(now: Double) {
+        clearPicture()
+        nextChange = now + 0.42
+        muteAudio(now: now)
+    }
+}
+
+/// Keep one held button or a burst of repeated system notifications to one action.
+struct ButtonFilter {
+    private var lastEvent = -Double.infinity
+    private var down = false
+    mutating func release(now: Double) {
+        if down { lastEvent = now }
+        down = false
+    }
+    mutating func press(native: Bool, now: Double) -> Bool {
+        let accept = !down && now - lastEvent > 0.42
+        lastEvent = now
+        if native { down = true }
+        return accept
+    }
+}

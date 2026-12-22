@@ -111,3 +111,41 @@ precondition(!evidence.record(outline, time: 0.54))
 precondition(!evidence.record(outline.map { CGPoint(x: $0.x + 30, y: $0.y) }, time: 0.58))
 precondition(!evidence.record(nil, time: 0.62))
 print("Recent lock and verified first-frame checks passed")
+
+var gate = RevealGate()
+precondition(!gate.permits(audio: true, now: 10))
+gate.presented(sequence: 1, live: true, visible: true, captured: 10, now: 10.02)
+precondition(gate.permits(audio: true, now: 10.05))
+gate.muteAudio(now: 10.05)
+precondition(!gate.permits(audio: true, now: 10.10))
+precondition(gate.permits(audio: false, now: 10.10))
+for seq in 2...150 {
+    let t = 10 + Double(seq)/30
+    gate.presented(sequence: seq, live: false, visible: true, captured: t, now: t)
+    if t >= 10.35 { precondition(!gate.permits(audio: true, now: t)) }
+    precondition(gate.permits(audio: false, now: t))
+}
+gate.presented(sequence: 149, live: true, visible: true, captured: 15, now: 15)
+precondition(!gate.permits(audio: true, now: 15))
+gate.presented(sequence: 151, live: true, visible: true, captured: 15, now: 15)
+precondition(gate.permits(audio: true, now: 15))
+gate.changed(now: 15)
+precondition(!gate.canReset(now: 15.4))
+precondition(gate.canReset(now: 15.5))
+precondition(!gate.permits(audio: false, now: 15.5))
+gate.presented(sequence: 152, live: true, visible: true, captured: 15, now: 15.6)
+precondition(!gate.permits(audio: true, now: 15.6))
+gate.clearPicture()
+precondition(!gate.permits(audio: false, now: 15.61))
+for nativeFirst in [true, false] {
+    for milliseconds in 1...400 {
+        var button = ButtonFilter()
+        precondition(button.press(native: nativeFirst, now: 1))
+        precondition(!button.press(native: !nativeFirst, now: 1 + Double(milliseconds)/1000))
+        for n in 1...30 { precondition(!button.press(native: false, now: 1.4 + Double(n)/10)) }
+        button.release(now: 4.5)
+        precondition(!button.press(native: false, now: 4.6))
+        precondition(button.press(native: true, now: 5.2))
+    }
+}
+print("Display, stale frame, held press and duplicate callback checks passed")

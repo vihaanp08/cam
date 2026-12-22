@@ -8,6 +8,7 @@ final class CardListener {
     private let repeatRequired: Bool
     private var consensus = CardConsensus()
     private(set) var closing = false
+    private(set) var recordingStarted = false
     var prepare: ((SpokenCard) -> Void)?
 
     init(repeatRequired: Bool) { self.repeatRequired = repeatRequired }
@@ -82,6 +83,7 @@ final class CardListener {
                 }
             }
             try microphone.start()
+            recordingStarted = true
             ready?()
             DispatchQueue.main.asyncAfter(deadline: .now() + (repeatRequired ? 6 : 4)) { [weak self] in self?.endAudio() }
 

@@ -28,6 +28,7 @@ final class PreviewView: UIView, MTKViewDelegate {
     private var buttonInteraction: AVCaptureEventInteraction?
     private let volumeButtons = VolumeButtons()
     private var buttonsOn = true
+    private var buttonFilter = ButtonFilter()
 
     init(engine: CameraEngine) {
         self.engine = engine
@@ -91,7 +92,13 @@ final class PreviewView: UIView, MTKViewDelegate {
 
         // Volume buttons and the Camera Control button (works while the camera is running).
         let interaction = AVCaptureEventInteraction { [weak self] event in
-            if event.phase == .began { self?.onHardwareButton?() }
+            guard let self else { return }
+            let now = CACurrentMediaTime()
+            if event.phase != .began {
+                self.buttonFilter.release(now: now)
+            } else if self.buttonsOn, self.buttonFilter.press(native: true, now: now) {
+                self.onHardwareButton?()
+            }
         }
         addInteraction(interaction)
         buttonInteraction = interaction
@@ -100,7 +107,7 @@ final class PreviewView: UIView, MTKViewDelegate {
         // API above delivers them; a press heard both ways is only counted once by the model).
         volumeButtons.attach(to: self)
         volumeButtons.onPress = { [weak self] in
-            guard let self = self, self.buttonsOn else { return }
+            guard let self = self, self.buttonsOn, self.buttonFilter.press(native: false, now: CACurrentMediaTime()) else { return }
             self.onHardwareButton?()
         }
         volumeButtons.start()
@@ -110,7 +117,9 @@ final class PreviewView: UIView, MTKViewDelegate {
 
     func setHardwareButtonsEnabled(_ on: Bool) {
         buttonInteraction?.isEnabled = on
+        if !on { buttonFilter = ButtonFilter() }
         buttonsOn = on
+        volumeButtons.enabled = on
     }
 
     @objc private func handleSettings(_ g: UILongPressGestureRecognizer) {
@@ -160,6 +169,10 @@ final class PreviewView: UIView, MTKViewDelegate {
         let fitted = image.transformed(by: t).composited(over: black).cropped(to: bounds)
 
         engine.ciContext.render(fitted, to: drawable.texture, commandBuffer: cb, bounds: bounds, colorSpace: colorSpace)
+        let ticket = frame.ticket
+        drawable.addPresentedHandler { [weak engine] shown in
+            if shown.presentedTime > 0 { engine?.didPresent(ticket) }
+        }
         cb.present(drawable)
         cb.commit()
     }

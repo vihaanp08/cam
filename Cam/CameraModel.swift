@@ -118,6 +118,7 @@ final class CameraModel: ObservableObject {
         guard !listening, needsChoice else { return }
         refreshFace()
         needsChoice = false
+        updateMeter()
         engine.endChoice(accepted: true)
         voiceMessage = "Picker selection ready."
     }
@@ -136,7 +137,7 @@ final class CameraModel: ObservableObject {
             voiceMessage = "Selected " + AppSettings.rankNames[card.rank - 1] + AppSettings.suitSymbols[card.suit]
         } else if card != nil { voiceMessage = "Card photo unavailable. Check its assignment." }
         prepared = nil
-        needsChoice = !accepted && active
+        needsChoice = !accepted
         engine.endChoice(accepted: !needsChoice)
         listening = false
         let reset = pendingReset && accepted && active && !settingsVisible
@@ -150,10 +151,19 @@ final class CameraModel: ObservableObject {
     }
 
     private var active = false
+    private var interrupted = false
+    func pauseTriggers() {
+        interrupted = true
+        pendingReset = false
+        updateMeter()
+        if listener?.recordingStarted == true { listener?.cancel() }
+    }
     private var meterActive = false
     private func updateMeter() {
         meterActive = settings.debug || settingsVisible
-        engine.allowSnap(active && settings.snapEnabled && !settingsVisible && !listening)
+        let ready = active && !interrupted && !settingsVisible
+        engine.allowSnap(ready && settings.snapEnabled && !listening && !needsChoice)
+        MainActor.assumeIsolated { previewView?.setHardwareButtonsEnabled(ready && settings.buttonsEnabled) }
     }
 
     /// Screen size and the 3:4 photo area on it (set by the layout).
@@ -216,8 +226,6 @@ final class CameraModel: ObservableObject {
         Tuning.tiltHold = settings.steadyHold
         snap.sensitivity = settings.snapSensitivity
         if active && !listening && settings.snapEnabled { snap.start() } else { snap.stop() }
-        let buttonsOn = settings.buttonsEnabled
-        MainActor.assumeIsolated { previewView?.setHardwareButtonsEnabled(buttonsOn) }
         updateMeter()
         refreshFace()
     }
@@ -239,12 +247,13 @@ final class CameraModel: ObservableObject {
     }
 
     func start() {
-        guard !active else { return }
+        interrupted = false
+        guard !active else { updateMeter(); return }
         active = true
         if settings.snapEnabled { snap.start() }
         updateMeter()
         // Opening the app always starts armed (the fake card ready).
-        engine.setArmed(true)
+        _ = engine.arm(opening: true)
         armed = true
         // Simulator end-to-end test: frames from a file instead of the camera.
         if let name = E2ETest.argument("-e2e") {
@@ -263,6 +272,7 @@ final class CameraModel: ObservableObject {
 
     func stop() {
         active = false
+        pendingReset = false
         listener?.cancel()
         updateMeter()
         snap.stop()
@@ -272,9 +282,8 @@ final class CameraModel: ObservableObject {
     // MARK: - Triggers
 
     func trigger(source: String) {
-        guard !listening, engine.isArmed else { return }
-        if Tuning.guardedTriggers && source != "settings" && !engine.isShowingFake { return }
-        engine.setArmed(false, source: source)
+        guard active, !interrupted, !listening, !needsChoice, !settingsVisible || source == "settings",
+              engine.reveal(source: source) else { return }
         armed = false
         if settings.haptics {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -282,8 +291,7 @@ final class CameraModel: ObservableObject {
     }
 
     func rearm() {
-        guard !needsChoice, !listening, !engine.isArmed else { return }
-        engine.setArmed(true)
+        guard active, !interrupted, !needsChoice, !listening, engine.arm() else { return }
         armed = true
         if settings.haptics {
             UISelectionFeedbackGenerator().selectionChanged()
@@ -295,7 +303,7 @@ final class CameraModel: ObservableObject {
     /// (revealed + double press = re-armed, and it stays armed).
     private var lastButtonChange: CFTimeInterval = -10
     func hardwareButtonPressed() {
-        guard active, !settingsVisible, settings.buttonsEnabled else { return }
+        guard active, !interrupted, !settingsVisible, settings.buttonsEnabled else { return }
         let now = CACurrentMediaTime()
         // (also drops the same press arriving twice, once from each way of hearing the buttons: those
         // come within a tenth of a second; a quick second press to put the fake back is kept)
@@ -308,7 +316,7 @@ final class CameraModel: ObservableObject {
             return
         }
         lastButtonChange = now
-        if engine.isArmed { trigger(source: "button") } else { rearm() }
+        if armed { trigger(source: "button") } else { rearm() }
     }
 
     /// `p` in view points, `size` the full preview size.

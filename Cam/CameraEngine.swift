@@ -34,6 +34,7 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     func beginChoice() -> Bool {
         lock.lock(); defer { lock.unlock() }
         guard !choosing, !_switching, !_armed || !opened else { return false }
+        gate.clearPicture()
         choosing = true
         _generation &+= 1
         return true
@@ -43,6 +44,8 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         lock.lock()
         choiceBlocked = !accepted
         choiceReady = accepted
+        gate.clearPicture()
+        gate.muteAudio(now: CACurrentMediaTime())
         choosing = false
         _generation &+= 1
         lock.unlock()
@@ -60,6 +63,7 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
 
     func allowSnap(_ enabled: Bool) {
         lock.lock()
+        if enabled && !_allowSnap { gate.muteAudio(now: CACurrentMediaTime()) }
         _allowSnap = enabled
         lock.unlock()
     }
@@ -69,9 +73,21 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         lock.lock()
         defer { lock.unlock() }
         _snapCount += 1
-        guard _allowSnap, _armed, !_switching, CACurrentMediaTime() - _lastFakeShown < 0.4 else { return false }
+        return _allowSnap && revealLocked(source: "snap")
+    }
+
+    func reveal(source: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return revealLocked(source: source)
+    }
+
+    private func revealLocked(source: String) -> Bool {
+        let now = CACurrentMediaTime()
+        guard _armed, !_switching, !choosing, !choiceBlocked,
+              source == "settings" || gate.permits(audio: source == "snap", now: now) else { return false }
+        gate.changed(now: now)
         _armed = false
-        _trigger = "snap"
+        _trigger = source
         return true
     }
 
@@ -107,7 +123,15 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     private var _gateImage: CIImage?
     private var _position: AVCaptureDevice.Position = .front
     private var _onAutoRearm: (() -> Void)?
-    private var _lastFakeShown: CFTimeInterval = 0
+    private var gate = RevealGate()
+    private var displayTicket = DisplayTicket()
+    struct DisplayTicket {
+        var generation = -1
+        var seq = -1
+        var live = false
+        var visible = false
+        var captured = 0.0
+    }
     /// Rotation that makes this camera's frames upright with the phone held in portrait.
     /// 90 for sensors mounted sideways (most), 0 for the newer portrait-mounted square selfie sensor.
     private var _portraitAngle: CGFloat = 90
@@ -199,15 +223,16 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
 
     /// The newest picture and its number (goes up by one with every camera frame), so the screen
     /// can draw each new frame the moment it is ready and skip redrawing an old one.
-    var latestFrame: (image: CIImage?, seq: Int) {
+    var latestFrame: (image: CIImage?, seq: Int, ticket: DisplayTicket) {
         lock.lock(); defer { lock.unlock() }
-        return (_latest, _seq)
+        return (_latest, _seq, displayTicket)
     }
 
-    /// The fake card is on screen right now (a reveal only makes sense then).
-    var isShowingFake: Bool {
+    func didPresent(_ ticket: DisplayTicket) {
         lock.lock(); defer { lock.unlock() }
-        return !_switching && CACurrentMediaTime() - _lastFakeShown < 0.4
+        guard _armed, !_switching, !choosing, !choiceBlocked, displayTicket.visible, ticket.generation == _generation else { return }
+        gate.presented(sequence: ticket.seq, live: ticket.live, visible: ticket.visible,
+                       captured: ticket.captured, now: CACurrentMediaTime())
     }
 
     var isArmed: Bool {
@@ -220,12 +245,15 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         return _position
     }
 
-    func setArmed(_ armed: Bool, source: String = "") {
-        lock.lock()
-        if armed != _armed { _trigger = armed ? "rearm" : source }
-        if armed && !_armed && Tuning.protectedPreview { resetCoverLocked(keepPicture: true) }
-        _armed = armed
-        lock.unlock()
+    func arm(opening: Bool = false) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        let now = CACurrentMediaTime()
+        guard opening || (!_armed && !_switching && !choosing && !choiceBlocked && gate.canReset(now: now)) else { return false }
+        if !_armed { _trigger = "rearm" }
+        if Tuning.protectedPreview { resetCoverLocked(keepPicture: !opening) }
+        if !opening { gate.changed(now: now) }
+        _armed = true
+        return true
     }
 
     private func resetCoverLocked(keepPicture: Bool = false) {
@@ -233,7 +261,7 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         opened = false
         _generation &+= 1
         _gateUntilReady = true
-        _lastFakeShown = -1
+        gate.clearPicture()
         _gateImage = nil
         if !keepPicture, let extent = _latest?.extent {
             _latest = CIImage(color: .black).cropped(to: extent)
@@ -614,7 +642,6 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         var out = result.image
         let extent = out.extent
         let now = CACurrentMediaTime()
-
         var visibleFake = result.drewOverlay
         var presentation = "live"
         if Tuning.protectedPreview {
@@ -692,7 +719,13 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         // Auto re-arm once the real card has been out of view for two seconds (FramePipeline).
         let armedAfter = isArmed
         if pipeline.autoRearmDue(armed: armedAfter, now: t), let cb = autoRearm {
-            DispatchQueue.main.async { cb() }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.lock.lock()
+                let valid = self._generation == generation && !self.choosing && !self._armed
+                self.lock.unlock()
+                if valid { cb() }
+            }
         }
 
         lock.lock()
@@ -704,8 +737,9 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         }
         _latest = out
         _seq &+= 1
-        if visibleFake { _lastFakeShown = now }
-        else if Tuning.guardedTriggers { _lastFakeShown = -1 }
+        if !visibleFake { gate.clearPicture() }
+        displayTicket = DisplayTicket(generation: generation, seq: _seq,
+            live: presentation == "live" && result.verified, visible: visibleFake, captured: started)
         let trigger = _trigger, snapCount = _snapCount, shownArmed = _armed
         lock.unlock()
 

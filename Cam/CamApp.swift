@@ -14,6 +14,7 @@ struct CamApp: App {
                 .onChange(of: phase) { _, newPhase in
                     switch newPhase {
                     case .active: model.start()
+                    case .inactive: model.pauseTriggers()
                     case .background: model.stop()
                     default: break
                     }
